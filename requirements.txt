@@ -1,0 +1,11 @@
+# chess_analysis: headless CARA adapter (chess_core) + Flask web layer (chess_web).
+#
+# PyQt6 is intentionally NOT listed here: vendor/CARA's own requirements.txt
+# needs it for the desktop app, but chess_core/chess_web only import CARA's
+# app.services/app.models layer, which is Qt-free (see chess_core/cara.py).
+flask>=3.1.0
+python-chess>=1.999
+requests>=2.31.0
+asteval>=0.9.31
+charset-normalizer>=3.0.0
+anthropic>=0.121.0

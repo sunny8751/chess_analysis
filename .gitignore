@@ -216,3 +216,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# chess_analysis: local "database" (analyzed games PGN, gitignored -- not checked in)
+/data/
+
+# vendor/CARA runs in "portable mode" from inside this repo and may write its
+# own data files (log, user_settings.json, engine_parameters.json) next to
+# vendor/CARA/cara.py if ever run un-tweaked; keep the submodule tree clean.
+vendor/CARA/cara.log
+vendor/CARA/*.log

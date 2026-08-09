@@ -1,0 +1,40 @@
+{% extends "chess/base.html" %}
+{% block title %}Games — chess_analysis{% endblock %}
+{% block content %}
+<h1>Games</h1>
+<p class="sub">{{ rows|length }} game{{ '' if rows|length == 1 else 's' }} in data/games.pgn, newest first.</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>White</th>
+        <th>Black</th>
+        <th>Result</th>
+        <th>Opening</th>
+        <th>White acc.</th>
+        <th>Black acc.</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr class="clickable" onclick="location.href='{{ url_for('.game_detail', game_id=row.game_id) }}'">
+        <td>{{ row.date }}</td>
+        <td>{{ row.white }}{% if row.player_color == 'white' %} <span class="chip">you</span>{% endif %}</td>
+        <td>{{ row.black }}{% if row.player_color == 'black' %} <span class="chip">you</span>{% endif %}</td>
+        <td>{{ row.result }}</td>
+        <td>
+          {% if row.opening_name %}{{ row.opening_name }}{% if row.eco %} <span class="muted">({{ row.eco }})</span>{% endif %}
+          {% else %}<span class="muted">—</span>{% endif %}
+        </td>
+        <td>{{ fmt_pct(row.white_accuracy) }}{% if row.white_accuracy is not none %}%{% endif %}</td>
+        <td>{{ fmt_pct(row.black_accuracy) }}{% if row.black_accuracy is not none %}%{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="muted">No games found. Run scripts/backfill.py to populate data/games.pgn.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

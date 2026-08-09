@@ -1,0 +1,241 @@
+{% extends "chess/base.html" %}
+{% block title %}{{ headers.White }} vs {{ headers.Black }} — chess_analysis{% endblock %}
+{% block content %}
+<h1>{{ headers.White }} vs {{ headers.Black }}</h1>
+<p class="sub">
+  {{ headers.Date or headers.UTCDate }} &middot; Result {{ result }}
+  {% set opening_name = (move_rows | selectattr('data.opening_name') | map(attribute='data.opening_name') | list | last) %}
+  {% set opening_eco = (move_rows | selectattr('data.eco') | map(attribute='data.eco') | list | last) %}
+  {% if opening_name %} &middot; {{ opening_name }}{% if opening_eco %} ({{ opening_eco }}){% endif %}{% endif %}
+</p>
+
+{% if not summary %}
+<div class="card muted">This game has no analysis data.</div>
+{% else %}
+
+<div class="board-panel">
+  <div class="board-wrap">
+    <img id="board-img" src="{{ positions[0].svg_data_uri }}" alt="Board position">
+    <div class="board-controls">
+      <button id="btn-first" type="button" title="Start">&laquo;</button>
+      <button id="btn-prev" type="button" title="Previous move">&lsaquo; Prev</button>
+      <button id="btn-next" type="button" title="Next move">Next &rsaquo;</button>
+      <button id="btn-last" type="button" title="End">&raquo;</button>
+    </div>
+    <div id="ply-caption" class="ply-caption">Starting position</div>
+  </div>
+  <div class="move-list-panel table-wrap">
+    <table>
+      <thead>
+        <tr><th>#</th><th>White</th><th>Eval</th><th class="cpl-cell">CPL</th><th>Black</th><th>Eval</th><th class="cpl-cell">CPL</th></tr>
+      </thead>
+      <tbody>
+        {% for mr in move_rows %}
+        <tr class="ply-row" data-white-ply="{{ mr.white_ply }}" data-black-ply="{{ mr.black_ply }}">
+          <td>{{ mr.data.move_number }}</td>
+          <td {% if mr.data.white_move %}onclick="setPly({{ mr.white_ply }})" style="cursor:pointer"{% endif %} title="{{ mr.data.assess_white }}">
+            {% if mr.data.white_move %}<span class="badge"><span class="dot {{ mr.white_badge }}"></span>{{ mr.data.white_move }}</span>{% endif %}
+          </td>
+          <td>{{ mr.data.eval_white or '' }}</td>
+          <td class="cpl-cell">{{ mr.data.cpl_white or '' }}{% if mr.data.best_white and mr.data.assess_white not in ('Best Move', 'Book Move') %}<br><span class="muted">best: {{ mr.data.best_white }}</span>{% endif %}</td>
+          <td {% if mr.data.black_move %}onclick="setPly({{ mr.black_ply }})" style="cursor:pointer"{% endif %} title="{{ mr.data.assess_black }}">
+            {% if mr.data.black_move %}<span class="badge"><span class="dot {{ mr.black_badge }}"></span>{{ mr.data.black_move }}</span>{% endif %}
+          </td>
+          <td>{{ mr.data.eval_black or '' }}</td>
+          <td class="cpl-cell">{{ mr.data.cpl_black or '' }}{% if mr.data.best_black and mr.data.assess_black not in ('Best Move', 'Book Move') %}<br><span class="muted">best: {{ mr.data.best_black }}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script id="positions-data" type="application/json">{{ positions|tojson }}</script>
+<script>
+(function () {
+  var positions = JSON.parse(document.getElementById('positions-data').textContent);
+  var ply = 0;
+  var img = document.getElementById('board-img');
+  var caption = document.getElementById('ply-caption');
+  var btnFirst = document.getElementById('btn-first');
+  var btnPrev = document.getElementById('btn-prev');
+  var btnNext = document.getElementById('btn-next');
+  var btnLast = document.getElementById('btn-last');
+
+  function render() {
+    var p = positions[ply];
+    img.src = p.svg_data_uri;
+    if (p.san) {
+      caption.textContent = (p.is_white_move ? (p.move_number + '. ') : (p.move_number + '... ')) + p.san;
+    } else {
+      caption.textContent = 'Starting position';
+    }
+    btnFirst.disabled = btnPrev.disabled = (ply === 0);
+    btnLast.disabled = btnNext.disabled = (ply === positions.length - 1);
+    var rows = document.querySelectorAll('tr.ply-row');
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var active = (parseInt(r.dataset.whitePly, 10) === ply) || (parseInt(r.dataset.blackPly, 10) === ply);
+      r.classList.toggle('active', active);
+    }
+    window.currentPly = ply;
+  }
+
+  window.setPly = function (n) {
+    ply = Math.max(0, Math.min(positions.length - 1, n));
+    render();
+  };
+
+  btnFirst.addEventListener('click', function () { setPly(0); });
+  btnPrev.addEventListener('click', function () { setPly(ply - 1); });
+  btnNext.addEventListener('click', function () { setPly(ply + 1); });
+  btnLast.addEventListener('click', function () { setPly(positions.length - 1); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') setPly(ply - 1);
+    if (e.key === 'ArrowRight') setPly(ply + 1);
+  });
+
+  render();
+})();
+</script>
+
+<h2>Summary</h2>
+<div class="row">
+  <div class="card">
+    <h3 style="margin:0 0 10px;font-size:14px">{{ headers.White }} (White)</h3>
+    <div class="stat-grid">
+      <div class="stat-tile"><div class="stat-label">Accuracy</div><div class="stat-value">{{ fmt1(summary.white_stats.accuracy) }}%</div></div>
+      <div class="stat-tile"><div class="stat-label">Avg CPL</div><div class="stat-value">{{ fmt1(summary.white_stats.average_cpl) }}</div></div>
+      <div class="stat-tile"><div class="stat-label">Est. Elo</div><div class="stat-value">{{ summary.white_stats.estimated_elo }}</div></div>
+      <div class="stat-tile"><div class="stat-label">Best-move %</div><div class="stat-value">{{ fmt1(summary.white_stats.best_move_percentage) }}%</div></div>
+      <div class="stat-tile"><div class="stat-label">Top-3 %</div><div class="stat-value">{{ fmt1(summary.white_stats.top3_move_percentage) }}%</div></div>
+      <div class="stat-tile"><div class="stat-label">Blunder rate</div><div class="stat-value">{{ fmt1(summary.white_stats.blunder_rate) }}%</div></div>
+    </div>
+    <p style="margin:12px 0 0;font-size:12.5px" class="muted">
+      Book {{ summary.white_stats.book_moves }} &middot; Best {{ summary.white_stats.best_moves }} &middot;
+      Good {{ summary.white_stats.good_moves }} &middot; Inaccuracy {{ summary.white_stats.inaccuracies }} &middot;
+      Mistake {{ summary.white_stats.mistakes }} &middot; Miss {{ summary.white_stats.misses }} &middot;
+      Blunder {{ summary.white_stats.blunders }}
+    </p>
+  </div>
+  <div class="card">
+    <h3 style="margin:0 0 10px;font-size:14px">{{ headers.Black }} (Black)</h3>
+    <div class="stat-grid">
+      <div class="stat-tile"><div class="stat-label">Accuracy</div><div class="stat-value">{{ fmt1(summary.black_stats.accuracy) }}%</div></div>
+      <div class="stat-tile"><div class="stat-label">Avg CPL</div><div class="stat-value">{{ fmt1(summary.black_stats.average_cpl) }}</div></div>
+      <div class="stat-tile"><div class="stat-label">Est. Elo</div><div class="stat-value">{{ summary.black_stats.estimated_elo }}</div></div>
+      <div class="stat-tile"><div class="stat-label">Best-move %</div><div class="stat-value">{{ fmt1(summary.black_stats.best_move_percentage) }}%</div></div>
+      <div class="stat-tile"><div class="stat-label">Top-3 %</div><div class="stat-value">{{ fmt1(summary.black_stats.top3_move_percentage) }}%</div></div>
+      <div class="stat-tile"><div class="stat-label">Blunder rate</div><div class="stat-value">{{ fmt1(summary.black_stats.blunder_rate) }}%</div></div>
+    </div>
+    <p style="margin:12px 0 0;font-size:12.5px" class="muted">
+      Book {{ summary.black_stats.book_moves }} &middot; Best {{ summary.black_stats.best_moves }} &middot;
+      Good {{ summary.black_stats.good_moves }} &middot; Inaccuracy {{ summary.black_stats.inaccuracies }} &middot;
+      Mistake {{ summary.black_stats.mistakes }} &middot; Miss {{ summary.black_stats.misses }} &middot;
+      Blunder {{ summary.black_stats.blunders }}
+    </p>
+  </div>
+</div>
+
+<h2>Phase breakdown</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Phase</th><th>White ACPL</th><th>White acc.</th><th>Black ACPL</th><th>Black acc.</th></tr></thead>
+    <tbody>
+      <tr><td>Opening (through move {{ summary.opening_end }})</td>
+        <td>{{ fmt1(summary.white_opening.average_cpl) }}</td><td>{{ fmt1(summary.white_opening.accuracy) }}%</td>
+        <td>{{ fmt1(summary.black_opening.average_cpl) }}</td><td>{{ fmt1(summary.black_opening.accuracy) }}%</td></tr>
+      <tr><td>Middlegame</td>
+        <td>{{ fmt1(summary.white_middlegame.average_cpl) }}</td><td>{{ fmt1(summary.white_middlegame.accuracy) }}%</td>
+        <td>{{ fmt1(summary.black_middlegame.average_cpl) }}</td><td>{{ fmt1(summary.black_middlegame.accuracy) }}%</td></tr>
+      <tr><td>Endgame{% if summary.endgame_type %} ({{ summary.endgame_type }}){% endif %}</td>
+        <td>{{ fmt1(summary.white_endgame.average_cpl) }}</td><td>{{ fmt1(summary.white_endgame.accuracy) }}%</td>
+        <td>{{ fmt1(summary.black_endgame.average_cpl) }}</td><td>{{ fmt1(summary.black_endgame.accuracy) }}%</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Evaluation graph</h2>
+<div class="card">{{ eval_svg|safe }}</div>
+
+{% if summary.highlights %}
+<h2>Highlights</h2>
+<div class="card">
+  {% for phase_key, phase_label in [('opening', 'Opening'), ('middlegame', 'Middlegame'), ('endgame', 'Endgame')] %}
+    {% set items = highlights_by_phase[phase_key] %}
+    {% if items %}
+    <p style="margin:14px 0 4px;font-size:12px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.03em">{{ phase_label }}</p>
+    {% for hl in items|sort(attribute='priority', reverse=True) %}
+    <div class="highlight-item">
+      <span class="hi-move">{{ hl.move_notation }}</span>{{ hl.description }}
+    </div>
+    {% endfor %}
+    {% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+
+<h2>Ask the AI</h2>
+<div class="card chat-panel">
+  <p class="muted" style="margin:0 0 4px;font-size:12.5px">Asks about the position currently shown on the board above.</p>
+  <div id="chat-log" class="chat-log"></div>
+  <form id="chat-form" class="chat-input-row" onsubmit="return false;">
+    <input id="chat-input" type="text" placeholder="Ask about this position or game…" autocomplete="off">
+    <button id="chat-send" type="submit">Send</button>
+  </form>
+</div>
+<script>
+(function () {
+  var log = document.getElementById('chat-log');
+  var input = document.getElementById('chat-input');
+  var sendBtn = document.getElementById('chat-send');
+  var form = document.getElementById('chat-form');
+  var history = [];
+
+  function addMsg(role, text) {
+    var div = document.createElement('div');
+    div.className = 'chat-msg ' + role;
+    div.textContent = text;
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+    return div;
+  }
+
+  function send() {
+    var message = input.value.trim();
+    if (!message) return;
+    addMsg('user', message);
+    input.value = '';
+    sendBtn.disabled = true;
+    fetch('{{ url_for(".api_chat") }}', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        game_id: {{ game_id }},
+        ply: window.currentPly || 0,
+        message: message,
+        history: history
+      })
+    }).then(function (resp) {
+      return resp.json().then(function (data) { return {ok: resp.ok, status: resp.status, data: data}; });
+    }).then(function (r) {
+      if (!r.ok || r.data.error) {
+        addMsg('error', r.data.error || ('Request failed (' + r.status + ')'));
+      } else {
+        addMsg('assistant', r.data.reply);
+        history.push({role: 'user', content: message});
+        history.push({role: 'assistant', content: r.data.reply});
+      }
+    }).catch(function (e) {
+      addMsg('error', 'Network error: ' + e.message);
+    }).finally(function () {
+      sendBtn.disabled = false;
+    });
+  }
+
+  form.addEventListener('submit', send);
+})();
+</script>
+
+{% endif %}
+{% endblock %}

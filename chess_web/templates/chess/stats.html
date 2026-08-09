@@ -1,0 +1,87 @@
+{% extends "chess/base.html" %}
+{% block title %}Stats — chess_analysis{% endblock %}
+{% block content %}
+<h1>Player stats</h1>
+<p class="sub">Aggregated across every analyzed game for {{ agg.player_name }} in data/games.pgn.</p>
+
+{% if agg.total_games == 0 %}
+<div class="card muted">No analyzed games found for {{ agg.player_name }}. Run scripts/backfill.py first.</div>
+{% else %}
+
+<h2>Overview</h2>
+<div class="stat-grid">
+  <div class="stat-tile"><div class="stat-label">Games</div><div class="stat-value">{{ agg.total_games }}</div></div>
+  <div class="stat-tile"><div class="stat-label">Record</div><div class="stat-value">{{ agg.wins }}-{{ agg.losses }}-{{ agg.draws }}</div></div>
+  <div class="stat-tile"><div class="stat-label">Avg accuracy</div><div class="stat-value">{{ fmt1(agg.avg_accuracy) }}%</div></div>
+  <div class="stat-tile"><div class="stat-label">Avg CPL</div><div class="stat-value">{{ fmt1(agg.avg_cpl) }}</div></div>
+  <div class="stat-tile"><div class="stat-label">Avg est. Elo</div><div class="stat-value">{{ agg.avg_elo|round|int }}</div></div>
+</div>
+
+<h2>Accuracy over time</h2>
+<div class="card">
+  {% if accuracy_svg %}{{ accuracy_svg|safe }}{% else %}<p class="muted">Not enough games yet.</p>{% endif %}
+  <p class="muted" style="margin:8px 0 0;font-size:12px">Left = oldest analyzed game, right = most recent. Scale 0-100%.</p>
+</div>
+
+<h2>Average centipawn loss over time</h2>
+<div class="card">
+  {% if cpl_svg %}{{ cpl_svg|safe }}{% else %}<p class="muted">Not enough games yet.</p>{% endif %}
+  <p class="muted" style="margin:8px 0 0;font-size:12px">Left = oldest analyzed game, right = most recent. Lower is better.</p>
+</div>
+
+<h2>Move-quality distribution</h2>
+<div class="card">
+  <div class="stat-grid">
+    <div class="stat-tile"><div class="stat-label"><span class="dot muted" style="display:inline-block;margin-right:5px"></span>Book</div><div class="stat-value">{{ agg.quality_totals.book_moves }}</div></div>
+    <div class="stat-tile"><div class="stat-label"><span class="dot good" style="display:inline-block;margin-right:5px"></span>Brilliant</div><div class="stat-value">{{ agg.quality_totals.brilliant_moves }}</div></div>
+    <div class="stat-tile"><div class="stat-label"><span class="dot good" style="display:inline-block;margin-right:5px"></span>Best</div><div class="stat-value">{{ agg.quality_totals.best_moves }}</div></div>
+    <div class="stat-tile"><div class="stat-label"><span class="dot good" style="display:inline-block;margin-right:5px"></span>Good</div><div class="stat-value">{{ agg.quality_totals.good_moves }}</div></div>
+    <div class="stat-tile"><div class="stat-label"><span class="dot warning" style="display:inline-block;margin-right:5px"></span>Inaccuracy</div><div class="stat-value">{{ agg.quality_totals.inaccuracies }}</div></div>
+    <div class="stat-tile"><div class="stat-label"><span class="dot serious" style="display:inline-block;margin-right:5px"></span>Mistake</div><div class="stat-value">{{ agg.quality_totals.mistakes }}</div></div>
+    <div class="stat-tile"><div class="stat-label"><span class="dot serious" style="display:inline-block;margin-right:5px"></span>Miss</div><div class="stat-value">{{ agg.quality_totals.misses }}</div></div>
+    <div class="stat-tile"><div class="stat-label"><span class="dot critical" style="display:inline-block;margin-right:5px"></span>Blunder</div><div class="stat-value">{{ agg.quality_totals.blunders }}</div></div>
+  </div>
+</div>
+
+<h2>Phase performance</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Phase</th><th>Avg accuracy</th></tr></thead>
+    <tbody>
+      <tr><td>Opening</td><td>{{ fmt1(agg.phase_perf.opening) }}{% if agg.phase_perf.opening is not none %}%{% endif %}</td></tr>
+      <tr><td>Middlegame</td><td>{{ fmt1(agg.phase_perf.middlegame) }}{% if agg.phase_perf.middlegame is not none %}%{% endif %}</td></tr>
+      <tr><td>Endgame</td><td>{{ fmt1(agg.phase_perf.endgame) }}{% if agg.phase_perf.endgame is not none %}%{% endif %}</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Most-played openings</h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Opening</th><th>ECO</th><th>Games</th><th>Avg accuracy</th></tr></thead>
+    <tbody>
+      {% for o in agg.most_played_openings %}
+      <tr><td>{{ o.name }}</td><td>{{ o.eco }}</td><td>{{ o.games }}</td><td>{{ fmt1(o.avg_accuracy) }}%</td></tr>
+      {% else %}
+      <tr><td colspan="4" class="muted">No data.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>Best-performing openings <span class="muted" style="text-transform:none;letter-spacing:0;font-size:12px">(2+ games)</span></h2>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Opening</th><th>ECO</th><th>Games</th><th>Avg accuracy</th></tr></thead>
+    <tbody>
+      {% for o in agg.best_performing_openings %}
+      <tr><td>{{ o.name }}</td><td>{{ o.eco }}</td><td>{{ o.games }}</td><td>{{ fmt1(o.avg_accuracy) }}%</td></tr>
+      {% else %}
+      <tr><td colspan="4" class="muted">Not enough repeat openings yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% endif %}
+{% endblock %}

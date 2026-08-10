@@ -18,14 +18,45 @@ from __future__ import annotations
 
 import copy
 import sys
+import types
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+from . import qt_free_models
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CARA_ROOT = REPO_ROOT / "vendor" / "CARA"
 
 _cara_on_path = False
 _config_cache: Optional[Dict[str, Any]] = None
+
+# app.models.{moveslist_model,database_model,move_classification_model} each
+# define a plain data class (or, for move_classification_model, a settings
+# holder) in the same file as a QAbstractTableModel/QObject subclass, so
+# importing the real file at all -- for anything -- requires PyQt6. Nothing
+# chess_core/chess_web touches ever needs the Qt widget classes those files
+# also define, only these plain classes, which CARA's own service layer
+# (GameSummaryService, AnalysisDataStorageService, ...) also imports by the
+# same names. See qt_free_models.py for why and what's ported.
+_QT_FREE_MODEL_SHIMS = {
+    "app.models.moveslist_model": ("MoveData",),
+    "app.models.database_model": ("GameData",),
+    "app.models.move_classification_model": ("MoveClassificationModel",),
+}
+
+
+def _install_qt_free_model_shims() -> None:
+    """Pre-register Qt-free stand-ins in sys.modules for CARA's Qt-tangled
+    model files, so every `from app.models.X import Y` (ours and CARA's own)
+    picks these up instead of ever importing the real, PyQt6-requiring file.
+    """
+    for mod_name, attrs in _QT_FREE_MODEL_SHIMS.items():
+        if mod_name in sys.modules:
+            continue
+        shim = types.ModuleType(mod_name)
+        for attr in attrs:
+            setattr(shim, attr, getattr(qt_free_models, attr))
+        sys.modules[mod_name] = shim
 
 
 def ensure_cara_on_path() -> None:
@@ -42,6 +73,7 @@ def ensure_cara_on_path() -> None:
         # Insert (not append) so CARA's own `app` package wins over any
         # same-named package that might otherwise be found later on the path.
         sys.path.insert(0, cara_str)
+    _install_qt_free_model_shims()
     _cara_on_path = True
 
 

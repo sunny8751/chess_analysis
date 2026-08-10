@@ -87,6 +87,17 @@ def _opening_for(moves: Optional[List[Any]]) -> Tuple[Optional[str], Optional[st
     return None, None
 
 
+def _player_result(result: str, player_color: Optional[str]) -> Optional[str]:
+    """PGN Result ("1-0"/"0-1"/"1/2-1/2"/"*") -> "win"/"loss"/"draw" from the
+    tracked player's side, or None if they're not in this game or it's unfinished."""
+    if player_color is None or result not in ("1-0", "0-1", "1/2-1/2"):
+        return None
+    if result == "1/2-1/2":
+        return "draw"
+    white_won = result == "1-0"
+    return "win" if (white_won == (player_color == "white")) else "loss"
+
+
 def game_list_rows() -> List[Dict[str, Any]]:
     """One row per game in data/games.pgn, newest first, for the /games list page."""
     rows: List[Dict[str, Any]] = []
@@ -124,6 +135,8 @@ def game_list_rows() -> List[Dict[str, Any]]:
             row["player_color"], row["opponent"] = "black", white
         else:
             row["player_color"], row["opponent"] = None, None
+
+        row["player_result"] = _player_result(result, row["player_color"])
 
         rows.append(row)
 

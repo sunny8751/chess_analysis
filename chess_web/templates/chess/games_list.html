@@ -21,9 +21,12 @@
       {% for row in rows %}
       <tr class="clickable" onclick="location.href='{{ url_for('.game_detail', game_id=row.game_id) }}'">
         <td>{{ row.date }}</td>
-        <td>{{ row.white }}{% if row.player_color == 'white' %} <span class="chip">you</span>{% endif %}</td>
-        <td>{{ row.black }}{% if row.player_color == 'black' %} <span class="chip">you</span>{% endif %}</td>
-        <td>{{ row.result }}</td>
+        <td>{% if row.player_color == 'white' %}<span class="player-name">{{ row.white }}</span>{% else %}{{ row.white }}{% endif %}</td>
+        <td>{% if row.player_color == 'black' %}<span class="player-name">{{ row.black }}</span>{% else %}{{ row.black }}{% endif %}</td>
+        <td>
+          {% if row.player_result %}<span class="result-tag {{ row.player_result }}">{{ row.player_result|capitalize }}</span>
+          {% else %}<span class="muted">{{ row.result }}</span>{% endif %}
+        </td>
         <td>
           {% if row.opening_name %}{{ row.opening_name }}{% if row.eco %} <span class="muted">({{ row.eco }})</span>{% endif %}
           {% else %}<span class="muted">—</span>{% endif %}

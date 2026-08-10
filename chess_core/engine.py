@@ -130,6 +130,7 @@ class Engine:
         depth: int = 0,
         movetime: int = 0,
         timeout_s: float = 30.0,
+        pv_limit: int = 5,
     ) -> AnalysisResult:
         """Analyze one FEN synchronously; blocks until `bestmove` (or timeout).
 
@@ -137,6 +138,10 @@ class Engine:
         conventions: 0 means "unconstrained" for that parameter; if both are
         0 the engine gets `go infinite` (do not call with both 0 here, or
         pass your own timeout).
+
+        pv_limit caps how many half-moves of each PV are kept (default 5,
+        matching the original hardcoded behavior); callers that want a longer
+        line to explain a tactic can raise it.
         """
         if self._uci is None:
             self.start()
@@ -165,7 +170,7 @@ class Engine:
                 continue
 
             if line.startswith("info"):
-                self._apply_info_line(line, is_white_to_move, state)
+                self._apply_info_line(line, is_white_to_move, state, pv_limit)
             elif line.startswith("bestmove"):
                 parts = line.split()
                 final_bestmove_uci = parts[1] if len(parts) >= 2 else None
@@ -174,7 +179,7 @@ class Engine:
         return self._build_result(fen, board, is_white_to_move, state, final_bestmove_uci)
 
     @staticmethod
-    def _apply_info_line(line: str, is_white_to_move: bool, state: _SearchState) -> None:
+    def _apply_info_line(line: str, is_white_to_move: bool, state: _SearchState, pv_limit: int = 5) -> None:
         """Update `state` from one `info ...` line. Mirrors
         GameAnalysisEngineThread._parse_info_line (game_analysis_engine_service.py)."""
         parts = line.split()
@@ -266,7 +271,7 @@ class Engine:
         if "pv" in parts:
             idx = parts.index("pv")
             if idx + 1 < len(parts):
-                pv_moves = parts[idx + 1 :][:5]
+                pv_moves = parts[idx + 1 :][:pv_limit]
                 first_move_uci = pv_moves[0] if pv_moves else None
                 pv = state.multipv[multipv_num]
                 pv.move_uci = first_move_uci

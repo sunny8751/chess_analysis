@@ -60,14 +60,9 @@ def _played_move_sequence(moves: Optional[List[Any]]) -> List[str]:
     return seq
 
 
-def build_system_prompt(game: "chess.pgn.Game", moves: Optional[List[Any]],
-                        summary: Optional[Any], ply: int) -> str:
-    """Assemble a system prompt for the position at `ply` (0 = starting position; ply N
-    is the position after the Nth halfmove of the mainline). Mirrors CARA's own AI-chat
-    prompt assembly (FEN + PGN-so-far + formatting rules + optional analysis context for
-    that position), adapted to plain MoveData/GameSummary objects instead of CARA's Qt
-    model/controller layer.
-    """
+def _walk_to_ply(game: "chess.pgn.Game", ply: int) -> Tuple["chess.Board", List[str], str, str]:
+    """Walk the mainline to the position after the Nth halfmove (0 = starting
+    position). Returns (board, sans-so-far, fen, side_to_move)."""
     board = game.board()
     sans: List[str] = []
     node = game
@@ -80,6 +75,18 @@ def build_system_prompt(game: "chess.pgn.Game", moves: Optional[List[Any]],
 
     fen = board.fen()
     side_to_move = "White" if board.turn == chess.WHITE else "Black"
+    return board, sans, fen, side_to_move
+
+
+def build_system_prompt(game: "chess.pgn.Game", moves: Optional[List[Any]],
+                        summary: Optional[Any], ply: int) -> str:
+    """Assemble a system prompt for the position at `ply` (0 = starting position; ply N
+    is the position after the Nth halfmove of the mainline). Mirrors CARA's own AI-chat
+    prompt assembly (FEN + PGN-so-far + formatting rules + optional analysis context for
+    that position), adapted to plain MoveData/GameSummary objects instead of CARA's Qt
+    model/controller layer.
+    """
+    _board, sans, fen, side_to_move = _walk_to_ply(game, ply)
 
     h = game.headers
     white, black, result = h.get("White", "White"), h.get("Black", "Black"), h.get("Result", "*")
@@ -91,24 +98,9 @@ def build_system_prompt(game: "chess.pgn.Game", moves: Optional[List[Any]],
 
     context_lines: List[str] = []
     if ply >= 1:
-        row = _find_move_row(moves, move_number)
-        if row is not None:
-            san = row.white_move if is_white_move else row.black_move
-            assess = row.assess_white if is_white_move else row.assess_black
-            ev = row.eval_white if is_white_move else row.eval_black
-            cpl = row.cpl_white if is_white_move else row.cpl_black
-            best = row.best_white if is_white_move else row.best_black
-            label = f"{move_number}.{san}" if is_white_move else f"{move_number}...{san}"
-            bits = [f"Last move played: {label}"]
-            if ev:
-                bits.append(f"evaluation after this move: {ev}")
-            if assess:
-                bits.append(f"classification: {assess}")
-            if cpl and assess != "Book Move":
-                bits.append(f"centipawn loss: {cpl}")
-            if best and assess not in ("Best Move", "Book Move") and best != san:
-                bits.append(f"the engine's preferred move instead was {best}")
-            context_lines.append(". ".join(bits) + ".")
+        line = _last_move_context_line(moves, move_number, is_white_move)
+        if line:
+            context_lines.append(line)
 
     if summary is not None:
         for hl in getattr(summary, "highlights", []) or []:
@@ -142,6 +134,92 @@ Moves so far: {pgn_so_far or "(starting position)"}
 
 Answer the user's question about this position or game. Base your analysis on the exact \
 position given above -- do not assume pieces or moves not present in the FEN/PGN."""
+
+
+def _last_move_context_line(moves: Optional[List[Any]], move_number: int,
+                            is_white_move: Optional[bool]) -> Optional[str]:
+    """"Last move played: 14.Nf3. evaluation after this move: +1.2. classification:
+    Inaccuracy. centipawn loss: 85. the engine's preferred move instead was Re4." --
+    or None if there's no analyzed row for this move. Shared by build_system_prompt
+    (chat) and build_explain_prompt (dedicated move commentary)."""
+    row = _find_move_row(moves, move_number)
+    if row is None:
+        return None
+    san = row.white_move if is_white_move else row.black_move
+    assess = row.assess_white if is_white_move else row.assess_black
+    ev = row.eval_white if is_white_move else row.eval_black
+    cpl = row.cpl_white if is_white_move else row.cpl_black
+    best = row.best_white if is_white_move else row.best_black
+    label = f"{move_number}.{san}" if is_white_move else f"{move_number}...{san}"
+    bits = [f"Last move played: {label}"]
+    if ev:
+        bits.append(f"evaluation after this move: {ev}")
+    if assess:
+        bits.append(f"classification: {assess}")
+    if cpl and assess != "Book Move":
+        bits.append(f"centipawn loss: {cpl}")
+    if best and assess not in ("Best Move", "Book Move") and best != san:
+        bits.append(f"the engine's preferred move instead was {best}")
+    return ". ".join(bits) + "."
+
+
+def build_explain_prompt(game: "chess.pgn.Game", moves: Optional[List[Any]], ply: int,
+                         best_pv_text: str, after_pv_text: Optional[str] = None) -> str:
+    """Assemble a system prompt asking Claude to explain, in plain language, why the
+    move played at `ply` (>= 1) was good/bad -- the dedicated-panel counterpart to
+    build_system_prompt's free-form chat. Unlike the chat prompt, the caller supplies
+    concrete engine lines (multi-move PVs, not just a single best-move SAN) computed
+    live by chess_web.explain, so the explanation can point at an actual continuation
+    instead of just repeating an eval swing.
+
+    best_pv_text: the engine's main line from the position *before* the move (the move
+    that was played, if it matched the engine's choice; otherwise the missed
+    alternative). after_pv_text: the engine's main continuation from the position
+    *after* the move actually played (the concrete consequence/refutation) -- omitted
+    when the move played was already the engine's top choice.
+    """
+    _board, sans, fen, side_to_move = _walk_to_ply(game, ply)
+
+    h = game.headers
+    white, black, result = h.get("White", "White"), h.get("Black", "Black"), h.get("Result", "*")
+    pgn_so_far = _format_movetext(sans)
+
+    move_number = (ply + 1) // 2
+    is_white_move = ply % 2 == 1
+
+    context_line = _last_move_context_line(moves, move_number, is_white_move) or ""
+
+    lines_section = f"\n\nThe engine's main line here is: {best_pv_text}"
+    if after_pv_text:
+        lines_section += (
+            f"\nAfter the move actually played, the engine's main continuation is: {after_pv_text}"
+        )
+
+    played = _played_move_sequence(moves)
+    played_section = ""
+    if played:
+        played_section = (
+            "\n\nOnly the following moves were actually played in this game. Use the "
+            "wrapped [move reference] form described in the formatting rules only for "
+            "these exact notations:\n" + ", ".join(played)
+        )
+
+    return f"""You are a chess analysis assistant embedded in a game-review tool. You are \
+discussing a specific game between {white} and {black} (result: {result}).
+
+Current position (FEN): {fen}
+Side to move: {side_to_move}
+Moves so far: {pgn_so_far or "(starting position)"}
+
+{context_line}{lines_section}{played_section}
+
+{FORMATTING_RULES}
+
+Explain, in plain language, WHY the move played was good or bad -- the concrete tactical \
+or positional idea (a hanging piece, a fork, a weak square, a pawn break, a plan), not \
+just a restatement of the evaluation number or centipawn loss. Ground every claim only in \
+the position, lines, and classification given above -- do not assume pieces or moves not \
+present in the FEN/PGN/lines. Write 2-4 sentences."""
 
 
 def _format_movetext(sans: List[str]) -> str:

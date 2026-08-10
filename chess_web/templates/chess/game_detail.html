@@ -32,6 +32,13 @@
       <button id="btn-last" type="button" title="End">&raquo;</button>
     </div>
     <div id="ply-caption" class="ply-caption">Starting position</div>
+    <div class="card explain-panel">
+      <div class="explain-header">
+        <span id="explain-subtitle" class="muted">Select a move above to ask why.</span>
+        <button id="explain-btn" type="button" disabled>Explain this move</button>
+      </div>
+      <div id="explain-body" class="explain-body"></div>
+    </div>
   </div>
   <div class="move-list-panel">
     <div id="current-highlight" class="highlight-item current-highlight" style="display:none">
@@ -85,6 +92,26 @@
   var boardIcon = document.getElementById('board-move-icon');
   var frame = document.querySelector('.board-img-frame');
   var animPieces = [document.getElementById('anim-piece-1'), document.getElementById('anim-piece-2')];
+  var explainBtn = document.getElementById('explain-btn');
+  var explainSubtitle = document.getElementById('explain-subtitle');
+  var explainBody = document.getElementById('explain-body');
+  var explainCache = {};
+  var explainInFlight = false;
+
+  function updateExplainPanel(p) {
+    explainBtn.disabled = (ply === 0) || explainInFlight;
+    if (ply === 0) {
+      explainSubtitle.textContent = 'Select a move above to ask why.';
+    } else {
+      explainSubtitle.textContent = 'Why ' + (p.is_white_move ? (p.move_number + '. ') : (p.move_number + '... ')) + p.san + '?';
+    }
+    if (Object.prototype.hasOwnProperty.call(explainCache, ply)) {
+      explainBody.textContent = explainCache[ply];
+      explainBody.className = 'explain-body';
+    } else {
+      explainBody.textContent = '';
+    }
+  }
 
   function highlightForPosition(p) {
     var matches = highlights.filter(function (hl) {
@@ -130,6 +157,7 @@
       boardIcon.style.display = 'none';
     }
     window.currentPly = ply;
+    updateExplainPanel(p);
   }
 
   function hidePieces() {
@@ -221,6 +249,39 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'ArrowLeft') setPly(ply - 1);
     if (e.key === 'ArrowRight') setPly(ply + 1);
+  });
+
+  explainBtn.addEventListener('click', function () {
+    if (ply === 0 || explainInFlight) return;
+    if (Object.prototype.hasOwnProperty.call(explainCache, ply)) return;
+    var requestPly = ply;
+    explainInFlight = true;
+    explainBtn.disabled = true;
+    explainBody.textContent = 'Thinking…';
+    explainBody.className = 'explain-body muted';
+    fetch('{{ url_for(".api_explain") }}', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({game_id: {{ game_id }}, ply: requestPly})
+    }).then(function (resp) {
+      return resp.json().then(function (data) { return {ok: resp.ok, status: resp.status, data: data}; });
+    }).then(function (r) {
+      var text = (!r.ok || r.data.error) ? (r.data.error || ('Request failed (' + r.status + ')')) : r.data.explanation;
+      var isError = !r.ok || !!r.data.error;
+      if (!isError) explainCache[requestPly] = text;
+      if (requestPly === ply) {
+        explainBody.textContent = text;
+        explainBody.className = 'explain-body' + (isError ? ' explain-error' : '');
+      }
+    }).catch(function (e) {
+      if (requestPly === ply) {
+        explainBody.textContent = 'Network error: ' + e.message;
+        explainBody.className = 'explain-body explain-error';
+      }
+    }).finally(function () {
+      explainInFlight = false;
+      explainBtn.disabled = (ply === 0);
+    });
   });
 
   applyState(positions[0]);

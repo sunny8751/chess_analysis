@@ -173,6 +173,14 @@
   .chat-input-row button { font: inherit; padding: 9px 16px; border-radius: 8px; border: none;
     background: var(--fill); color: #fff; cursor: pointer; }
   .chat-input-row button:disabled { opacity: 0.5; cursor: default; }
+  .explain-panel { margin-top: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .explain-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .explain-header .muted { font-size: 12.5px; }
+  .explain-header button { font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 8px; border: none;
+    background: var(--fill); color: #fff; cursor: pointer; white-space: nowrap; }
+  .explain-header button:disabled { opacity: 0.5; cursor: default; }
+  .explain-body { font-size: 13.5px; white-space: pre-wrap; }
+  .explain-body.explain-error { color: var(--critical); }
 </style>
 </head>
 <body>

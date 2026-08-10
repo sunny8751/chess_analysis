@@ -16,6 +16,7 @@ from chess_web import ai_chat
 from chess_web import board as B
 from chess_web import charts as C
 from chess_web import data as D
+from chess_web import explain as E
 
 chess_bp = Blueprint('chess', __name__, template_folder='templates')
 
@@ -231,3 +232,29 @@ def api_chat():
     if error:
         return jsonify({'error': error}), 503
     return jsonify({'reply': reply})
+
+
+@chess_bp.route('/api/explain', methods=['POST'])
+def api_explain():
+    payload = request.get_json(force=True, silent=True) or {}
+    game_id = payload.get('game_id')
+    ply = payload.get('ply')
+
+    if game_id is None or ply is None:
+        return jsonify({'error': 'game_id and ply are required'}), 400
+    try:
+        game_id = int(game_id)
+        ply = int(ply)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'game_id and ply must be integers'}), 400
+
+    game, moves = D.get_game(game_id)
+    if game is None:
+        return jsonify({'error': 'game not found'}), 404
+    if not moves:
+        return jsonify({'error': 'This game has no analysis data.'}), 400
+
+    explanation, error = E.explain_move(game_id, game, moves, ply, game.headers.get('Result'))
+    if error:
+        return jsonify({'error': error}), 503
+    return jsonify({'explanation': explanation})

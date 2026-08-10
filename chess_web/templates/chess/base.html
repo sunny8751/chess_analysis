@@ -48,6 +48,7 @@
     }
   }
   * { box-sizing: border-box; }
+  html { touch-action: manipulation; }
   body { margin: 0; background: var(--page); color: var(--text-primary);
     font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
   a { color: inherit; }
@@ -145,7 +146,8 @@
   .card[open] > summary::before { content: '▾'; }
   .board-controls { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
   .board-controls button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--border);
-    background: var(--card); color: var(--text-primary); cursor: pointer; }
+    background: var(--card); color: var(--text-primary); cursor: pointer;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; }
   .board-controls button:hover { background: var(--page); }
   .board-controls button:disabled { opacity: 0.4; cursor: default; }
   .ply-caption { text-align: center; color: var(--text-secondary); font-size: 13px; margin-top: 8px; min-height: 18px; }
@@ -181,6 +183,16 @@
   .explain-header button:disabled { opacity: 0.5; cursor: default; }
   .explain-body { font-size: 13.5px; white-space: pre-wrap; }
   .explain-body.explain-error { color: var(--critical); }
+
+  @media (max-width: 700px) {
+    .table-wrap, .move-list-panel .table-wrap, .chat-log {
+      scrollbar-width: none; -ms-overflow-style: none;
+    }
+    .table-wrap::-webkit-scrollbar, .move-list-panel .table-wrap::-webkit-scrollbar,
+    .chat-log::-webkit-scrollbar {
+      display: none;
+    }
+  }
 </style>
 </head>
 <body>

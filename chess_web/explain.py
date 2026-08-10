@@ -13,7 +13,7 @@ for the actual natural-language writeup -- no new Claude-calling code here.
 from __future__ import annotations
 
 import threading
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import chess
 
@@ -33,7 +33,11 @@ _TIMEOUT_S = 15.0
 _engine: Optional[Engine] = None
 _engine_lock = threading.Lock()
 
-_cache: dict = {}
+# Keyed by (games.pgn mtime, game_id, ply). _prompt_cache holds the assembled system
+# prompt (grounded in that ply's engine PVs) so a follow-up chat about an explanation
+# doesn't have to re-run Stockfish; _explanation_cache holds the initial writeup.
+_prompt_cache: dict = {}
+_explanation_cache: dict = {}
 
 
 def _get_engine() -> Engine:
@@ -85,11 +89,23 @@ def _format_pv(move_number_start: int, is_white_start: bool, sans: List[str]) ->
     return " ".join(parts)
 
 
-def explain_move(game_id: int, game: Any, moves: Optional[List[Any]], ply: int,
-                 game_result: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
-    """(explanation, error) for the move at `ply` (>= 1) of `game`. Exactly one is
-    not None. moves must be the game's already-analyzed MoveData rows (the caller
-    is expected to have checked that already)."""
+def _cache_key(game_id: int, ply: int) -> Tuple[Optional[float], int, int]:
+    try:
+        mtime = D.GAMES_PGN.stat().st_mtime if D.GAMES_PGN.exists() else None
+    except OSError:
+        mtime = None
+    return (mtime, game_id, ply)
+
+
+def _build_system_prompt(game_id: int, game: Any, moves: Optional[List[Any]], ply: int,
+                         cache_key: Tuple[Optional[float], int, int]) -> Tuple[Optional[str], Optional[str]]:
+    """(system_prompt, error) grounded in this ply's engine PVs -- shared by
+    explain_move (the initial writeup) and explain_chat (follow-up questions about
+    it), so a follow-up doesn't have to re-run Stockfish for a ply already explained."""
+    cached = _prompt_cache.get(cache_key)
+    if cached is not None:
+        return cached, None
+
     move_number = (ply + 1) // 2
     is_white_move = ply % 2 == 1
     if ply < 1 or not moves or move_number > len(moves):
@@ -99,15 +115,6 @@ def explain_move(game_id: int, game: Any, moves: Optional[List[Any]], ply: int,
     san = row.white_move if is_white_move else row.black_move
     if not san:
         return None, "No analyzed move at that position."
-
-    try:
-        mtime = D.GAMES_PGN.stat().st_mtime if D.GAMES_PGN.exists() else None
-    except OSError:
-        mtime = None
-    cache_key = (mtime, game_id, ply)
-    cached = _cache.get(cache_key)
-    if cached is not None:
-        return cached, None
 
     move_info = next(
         (mi for mi in extract_moves(game) if mi.move_number == move_number and mi.is_white_move == is_white_move),
@@ -151,9 +158,41 @@ def explain_move(game_id: int, game: Any, moves: Optional[List[Any]], ply: int,
         return None, "The engine could not find a line to explain here."
 
     system_prompt = ai_chat.build_explain_prompt(game, moves, ply, best_pv_text, after_pv_text)
+    _prompt_cache[cache_key] = system_prompt
+    return system_prompt, None
+
+
+def explain_move(game_id: int, game: Any, moves: Optional[List[Any]], ply: int,
+                 game_result: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """(explanation, error) for the move at `ply` (>= 1) of `game`. Exactly one is
+    not None. moves must be the game's already-analyzed MoveData rows (the caller
+    is expected to have checked that already)."""
+    cache_key = _cache_key(game_id, ply)
+    cached = _explanation_cache.get(cache_key)
+    if cached is not None:
+        return cached, None
+
+    system_prompt, error = _build_system_prompt(game_id, game, moves, ply, cache_key)
+    if error:
+        return None, error
+
     reply, error = ai_chat.chat(system_prompt, None, "Explain this move.")
     if error:
         return None, error
 
-    _cache[cache_key] = reply
+    _explanation_cache[cache_key] = reply
     return reply, None
+
+
+def explain_chat(game_id: int, game: Any, moves: Optional[List[Any]], ply: int,
+                 game_result: Optional[str], history: Optional[List[Dict[str, str]]],
+                 message: str) -> Tuple[Optional[str], Optional[str]]:
+    """(reply, error) for a follow-up question about the move-explanation at `ply`.
+    Reuses the same engine-grounded system prompt `explain_move` built for the
+    initial writeup (recomputing it via Stockfish if the user never actually clicked
+    "Explain this move" for this ply, e.g. after a server restart cleared the cache)."""
+    cache_key = _cache_key(game_id, ply)
+    system_prompt, error = _build_system_prompt(game_id, game, moves, ply, cache_key)
+    if error:
+        return None, error
+    return ai_chat.chat(system_prompt, history, message)

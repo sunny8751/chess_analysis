@@ -38,6 +38,11 @@
         <button id="explain-btn" type="button" disabled>Explain this move</button>
       </div>
       <div id="explain-body" class="explain-body"></div>
+      <div id="explain-chat-log" class="chat-log" style="display:none"></div>
+      <form id="explain-chat-form" class="chat-input-row" style="display:none" onsubmit="return false;">
+        <input id="explain-chat-input" type="text" placeholder="Ask a follow-up about this move…" autocomplete="off">
+        <button id="explain-chat-send" type="submit">Send</button>
+      </form>
     </div>
   </div>
   <div class="move-list-panel">
@@ -97,6 +102,36 @@
   var explainBody = document.getElementById('explain-body');
   var explainCache = {};
   var explainInFlight = false;
+  var explainChatLog = document.getElementById('explain-chat-log');
+  var explainChatForm = document.getElementById('explain-chat-form');
+  var explainChatInput = document.getElementById('explain-chat-input');
+  var explainChatSend = document.getElementById('explain-chat-send');
+  var explainChatHistories = {};
+  var explainChatInFlight = false;
+
+  function addExplainChatMsg(role, text) {
+    var div = document.createElement('div');
+    div.className = 'chat-msg ' + role;
+    div.textContent = text;
+    explainChatLog.appendChild(div);
+    explainChatLog.scrollTop = explainChatLog.scrollHeight;
+    return div;
+  }
+
+  function renderExplainChat() {
+    explainChatLog.innerHTML = '';
+    var hasExplanation = Object.prototype.hasOwnProperty.call(explainChatHistories, ply);
+    explainChatLog.style.display = hasExplanation ? '' : 'none';
+    explainChatForm.style.display = hasExplanation ? '' : 'none';
+    explainChatInput.value = '';
+    if (!hasExplanation) return;
+    // history[0]/[1] are the seed "Explain this move." turn already shown in
+    // explain-body -- only render the follow-up Q&A that came after it.
+    var history = explainChatHistories[ply];
+    for (var i = 2; i < history.length; i++) {
+      addExplainChatMsg(history[i].role, history[i].content);
+    }
+  }
 
   function updateExplainPanel(p) {
     explainBtn.disabled = (ply === 0) || explainInFlight;
@@ -111,6 +146,7 @@
     } else {
       explainBody.textContent = '';
     }
+    renderExplainChat();
   }
 
   function highlightForPosition(p) {
@@ -268,10 +304,17 @@
     }).then(function (r) {
       var text = (!r.ok || r.data.error) ? (r.data.error || ('Request failed (' + r.status + ')')) : r.data.explanation;
       var isError = !r.ok || !!r.data.error;
-      if (!isError) explainCache[requestPly] = text;
+      if (!isError) {
+        explainCache[requestPly] = text;
+        explainChatHistories[requestPly] = [
+          {role: 'user', content: 'Explain this move.'},
+          {role: 'assistant', content: text}
+        ];
+      }
       if (requestPly === ply) {
         explainBody.textContent = text;
         explainBody.className = 'explain-body' + (isError ? ' explain-error' : '');
+        renderExplainChat();
       }
     }).catch(function (e) {
       if (requestPly === ply) {
@@ -281,6 +324,38 @@
     }).finally(function () {
       explainInFlight = false;
       explainBtn.disabled = (ply === 0);
+    });
+  });
+
+  explainChatForm.addEventListener('submit', function () {
+    var message = explainChatInput.value.trim();
+    if (!message || explainChatInFlight) return;
+    if (!Object.prototype.hasOwnProperty.call(explainChatHistories, ply)) return;
+    var requestPly = ply;
+    var historyForRequest = explainChatHistories[requestPly].slice();
+    addExplainChatMsg('user', message);
+    explainChatInput.value = '';
+    explainChatInFlight = true;
+    explainChatSend.disabled = true;
+    fetch('{{ url_for(".api_explain_chat") }}', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({game_id: {{ game_id }}, ply: requestPly, message: message, history: historyForRequest})
+    }).then(function (resp) {
+      return resp.json().then(function (data) { return {ok: resp.ok, status: resp.status, data: data}; });
+    }).then(function (r) {
+      if (!r.ok || r.data.error) {
+        if (requestPly === ply) addExplainChatMsg('error', r.data.error || ('Request failed (' + r.status + ')'));
+        return;
+      }
+      explainChatHistories[requestPly].push({role: 'user', content: message});
+      explainChatHistories[requestPly].push({role: 'assistant', content: r.data.reply});
+      if (requestPly === ply) addExplainChatMsg('assistant', r.data.reply);
+    }).catch(function (e) {
+      if (requestPly === ply) addExplainChatMsg('error', 'Network error: ' + e.message);
+    }).finally(function () {
+      explainChatInFlight = false;
+      explainChatSend.disabled = false;
     });
   });
 

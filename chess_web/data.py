@@ -178,6 +178,50 @@ def game_list_rows() -> List[Dict[str, Any]]:
     return rows
 
 
+_NON_BEST_ASSESSMENTS = ("Inaccuracy", "Mistake", "Miss", "Blunder")
+
+
+def opening_mistakes(eco: str, name: str, player_name: str = PLAYER_NAME) -> List[Dict[str, Any]]:
+    """`player_name`'s non-best moves (inaccuracy/mistake/miss/blunder) during the
+    opening phase of every analyzed game whose (eco, opening_name) -- with the same
+    "Unknown"/"Unknown opening" fallback aggregate_stats' most-played table uses --
+    matches the given key. Feeds chess_web.opening_review's per-opening AI writeup.
+    """
+    out: List[Dict[str, Any]] = []
+    for game_id, game, moves in all_games():
+        if not moves:
+            continue
+        h = game.headers
+        white, black, result = h.get("White"), h.get("Black"), h.get("Result", "*")
+        if player_name not in (white, black):
+            continue
+        is_white = white == player_name
+        g_eco, g_name = _opening_for(moves)
+        if (g_eco or "Unknown", g_name or "Unknown opening") != (eco, name):
+            continue
+
+        summary = build_summary(moves, len(moves), result)
+        opening_end = summary.opening_end
+        opponent = black if is_white else white
+        date = h.get("Date") or h.get("UTCDate") or ""
+
+        for m in moves:
+            if m.move_number > opening_end:
+                break
+            san = m.white_move if is_white else m.black_move
+            assess = m.assess_white if is_white else m.assess_black
+            if not san or assess not in _NON_BEST_ASSESSMENTS:
+                continue
+            out.append({
+                "game_id": game_id, "date": date, "opponent": opponent,
+                "move_number": m.move_number, "is_white": is_white,
+                "san": san, "assess": assess,
+                "cpl": m.cpl_white if is_white else m.cpl_black,
+                "best": m.best_white if is_white else m.best_black,
+            })
+    return out
+
+
 def aggregate_stats(player_name: str = PLAYER_NAME) -> Dict[str, Any]:
     """Aggregate PlayerStatistics/PhaseStatistics across every analyzed game featuring
     `player_name`, for the /stats page.

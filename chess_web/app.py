@@ -17,6 +17,7 @@ from chess_web import board as B
 from chess_web import charts as C
 from chess_web import data as D
 from chess_web import explain as E
+from chess_web import opening_review as OR
 
 chess_bp = Blueprint('chess', __name__, template_folder='templates')
 
@@ -258,3 +259,46 @@ def api_explain():
     if error:
         return jsonify({'error': error}), 503
     return jsonify({'explanation': explanation})
+
+
+@chess_bp.route('/api/explain_chat', methods=['POST'])
+def api_explain_chat():
+    payload = request.get_json(force=True, silent=True) or {}
+    game_id = payload.get('game_id')
+    ply = payload.get('ply')
+    message = (payload.get('message') or '').strip()
+    history = payload.get('history') or []
+
+    if game_id is None or ply is None or not message:
+        return jsonify({'error': 'game_id, ply and message are required'}), 400
+    try:
+        game_id = int(game_id)
+        ply = int(ply)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'game_id and ply must be integers'}), 400
+
+    game, moves = D.get_game(game_id)
+    if game is None:
+        return jsonify({'error': 'game not found'}), 404
+    if not moves:
+        return jsonify({'error': 'This game has no analysis data.'}), 400
+
+    reply, error = E.explain_chat(game_id, game, moves, ply, game.headers.get('Result'), history, message)
+    if error:
+        return jsonify({'error': error}), 503
+    return jsonify({'reply': reply})
+
+
+@chess_bp.route('/api/opening_review', methods=['POST'])
+def api_opening_review():
+    payload = request.get_json(force=True, silent=True) or {}
+    eco = (payload.get('eco') or '').strip()
+    name = (payload.get('name') or '').strip()
+
+    if not eco or not name:
+        return jsonify({'error': 'eco and name are required'}), 400
+
+    text, error = OR.review(eco, name)
+    if error:
+        return jsonify({'error': error}), 503
+    return jsonify({'review': text})

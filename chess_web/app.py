@@ -21,26 +21,28 @@ chess_bp = Blueprint('chess', __name__, template_folder='templates')
 
 BOARD_SIZE = 400
 
-# Move-classification -> badge dot color, reusing chess/base.html's status
-# palette (good/warning/serious/critical) so this reads consistently with
-# golf_analysis's badges when both are mounted in WooBoard.
-_ASSESS_BADGE = {
-    'Blunder': 'critical',
-    'Mistake': 'serious',
-    'Miss': 'serious',
-    'Inaccuracy': 'warning',
-    'Good Move': 'good',
-    'Best Move': 'good',
-    'Book Move': 'muted',
+# Move-classification -> (badge color class, glyph), reusing chess/base.html's
+# status palette (good/warning/serious/critical) plus a dedicated "brilliant"
+# color, mirroring the classic Informant annotation symbols (!!, !, ?!, ?, ??)
+# the way chess.com's move icons do.
+_ASSESS_ICON = {
+    'Best Move': ('good', '★'),       # ★
+    'Good Move': ('good', '✓'),       # ✓
+    'Book Move': ('muted', '\U0001F4D6'),  # 📖
+    'Inaccuracy': ('warning', '?!'),
+    'Mistake': ('serious', '?'),
+    'Miss': ('serious', '✗'),         # ✗
+    'Blunder': ('critical', '??'),
 }
 
 
 def badge_for(assessment):
     if not assessment:
-        return 'muted'
+        return {'cls': 'muted', 'icon': ''}
     if assessment.startswith('Brilliant'):
-        return 'good'
-    return _ASSESS_BADGE.get(assessment, 'muted')
+        return {'cls': 'brilliant', 'icon': '!!'}
+    cls, icon = _ASSESS_ICON.get(assessment, ('muted', ''))
+    return {'cls': cls, 'icon': icon}
 
 
 def fmt_pct(v):
@@ -51,9 +53,52 @@ def fmt1(v):
     return '—' if v is None else f'{v:.1f}'
 
 
+# Threshold -> status-color-class helpers so /stats can color numbers instead of
+# leaving them as plain text, reusing the same good/warning/serious/critical tokens
+# as the move-quality badges. Bands are rough personal-dataset heuristics, not a
+# rating standard.
+def accuracy_class(v):
+    if v is None:
+        return 'muted'
+    if v >= 85:
+        return 'good'
+    if v >= 70:
+        return 'warning'
+    if v >= 55:
+        return 'serious'
+    return 'critical'
+
+
+def cpl_class(v):
+    if v is None:
+        return 'muted'
+    if v <= 15:
+        return 'good'
+    if v <= 30:
+        return 'warning'
+    if v <= 50:
+        return 'serious'
+    return 'critical'
+
+
+def blunder_class(v):
+    if v is None:
+        return 'muted'
+    if v <= 3:
+        return 'good'
+    if v <= 8:
+        return 'warning'
+    if v <= 15:
+        return 'serious'
+    return 'critical'
+
+
 @chess_bp.context_processor
 def inject_helpers():
-    return {'badge_for': badge_for, 'fmt_pct': fmt_pct, 'fmt1': fmt1}
+    return {
+        'badge_for': badge_for, 'fmt_pct': fmt_pct, 'fmt1': fmt1,
+        'accuracy_class': accuracy_class, 'cpl_class': cpl_class, 'blunder_class': blunder_class,
+    }
 
 
 @chess_bp.route('/')
@@ -77,20 +122,29 @@ def game_detail(game_id):
     h = game.headers
     result = h.get('Result', '*')
     summary = D.build_summary(moves, len(moves), result) if moves else None
-    positions = B.render_ply_positions(game, size=BOARD_SIZE)
+    positions = B.render_ply_positions(game, moves=moves, size=BOARD_SIZE)
     eval_svg = C.eval_graph(summary.evaluation_data) if summary else None
 
     # Row-per-full-move table: pair MoveData with the ply indices its two
     # halfmoves land on in `positions` (ply 2n-1 = white's move n, ply 2n = black's).
     move_rows = []
+    ply_badge = {}
     for m in (moves or []):
+        white_badge = badge_for(m.assess_white)
+        black_badge = badge_for(m.assess_black)
         move_rows.append({
             'data': m,
             'white_ply': m.move_number * 2 - 1,
             'black_ply': m.move_number * 2,
-            'white_badge': badge_for(m.assess_white),
-            'black_badge': badge_for(m.assess_black),
+            'white_badge': white_badge,
+            'black_badge': black_badge,
         })
+        if m.white_move:
+            ply_badge[m.move_number * 2 - 1] = white_badge
+        if m.black_move:
+            ply_badge[m.move_number * 2] = black_badge
+    for p in positions:
+        p['badge'] = ply_badge.get(p['ply'])
 
     highlights_by_phase = {'opening': [], 'middlegame': [], 'endgame': []}
     if summary:
@@ -102,31 +156,52 @@ def game_detail(game_id):
             else:
                 highlights_by_phase['endgame'].append(hl)
 
+    player_color = D.player_side(h)
+    player_result = D.player_result(result, player_color)
+    termination = D.termination_reason(h)
+
     return render_template(
         'chess/game_detail.html', active='games',
         game_id=game_id, headers=h, result=result,
         summary=summary, positions=positions, eval_svg=eval_svg,
         move_rows=move_rows, highlights_by_phase=highlights_by_phase,
-        player_name=D.PLAYER_NAME,
+        player_name=D.PLAYER_NAME, player_result=player_result,
+        termination=termination,
     )
+
+
+def _trend_x_label(g):
+    date = (g.get('date') or '').strip().replace('?', '')
+    return date if date else f"Game {g['game_id']}"
 
 
 @chess_bp.route('/stats')
 def stats():
     agg = D.aggregate_stats()
 
+    trend = agg['trend']
+    x_start = _trend_x_label(trend[0]) if trend else None
+    x_end = _trend_x_label(trend[-1]) if trend else None
+
     accuracy_svg = C.trend_line(
-        [(i, g['accuracy']) for i, g in enumerate(agg['trend'])],
-        y_min=0, y_max=100,
-    ) if agg['trend'] else None
+        [(i, g['accuracy']) for i, g in enumerate(trend)],
+        y_min=0, y_max=100, y_fmt=lambda v: f'{v:.0f}%',
+        x_start_label=x_start, x_end_label=x_end,
+    ) if trend else None
     cpl_svg = C.trend_line(
-        [(i, g['cpl']) for i, g in enumerate(agg['trend'])],
-        color_var='--serious',
-    ) if agg['trend'] else None
+        [(i, g['cpl']) for i, g in enumerate(trend)],
+        color_var='--serious', y_fmt=lambda v: f'{v:.0f}',
+        x_start_label=x_start, x_end_label=x_end,
+    ) if trend else None
+    blunder_svg = C.trend_line(
+        [(i, g['blunder_rate']) for i, g in enumerate(trend)],
+        y_min=0, color_var='--critical', y_fmt=lambda v: f'{v:.0f}%',
+        x_start_label=x_start, x_end_label=x_end,
+    ) if trend else None
 
     return render_template(
         'chess/stats.html', active='stats',
-        agg=agg, accuracy_svg=accuracy_svg, cpl_svg=cpl_svg,
+        agg=agg, accuracy_svg=accuracy_svg, cpl_svg=cpl_svg, blunder_svg=blunder_svg,
     )
 
 

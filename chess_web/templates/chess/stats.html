@@ -11,9 +11,10 @@
 <h2>Overview</h2>
 <div class="stat-grid">
   <div class="stat-tile"><div class="stat-label">Games</div><div class="stat-value">{{ agg.total_games }}</div></div>
-  <div class="stat-tile"><div class="stat-label">Record</div><div class="stat-value">{{ agg.wins }}-{{ agg.losses }}-{{ agg.draws }}</div></div>
-  <div class="stat-tile"><div class="stat-label">Avg accuracy</div><div class="stat-value">{{ fmt1(agg.avg_accuracy) }}%</div></div>
-  <div class="stat-tile"><div class="stat-label">Avg CPL</div><div class="stat-value">{{ fmt1(agg.avg_cpl) }}</div></div>
+  <div class="stat-tile"><div class="stat-label">Record</div><div class="stat-value"><span class="c-good">{{ agg.wins }}</span>-<span class="c-critical">{{ agg.losses }}</span>-<span class="c-muted">{{ agg.draws }}</span></div></div>
+  <div class="stat-tile"><div class="stat-label">Avg accuracy</div><div class="stat-value c-{{ accuracy_class(agg.avg_accuracy) }}">{{ fmt1(agg.avg_accuracy) }}%</div></div>
+  <div class="stat-tile"><div class="stat-label">Avg CPL</div><div class="stat-value c-{{ cpl_class(agg.avg_cpl) }}">{{ fmt1(agg.avg_cpl) }}</div></div>
+  <div class="stat-tile"><div class="stat-label">Avg blunder rate</div><div class="stat-value c-{{ blunder_class(agg.avg_blunder_rate) }}">{{ fmt1(agg.avg_blunder_rate) }}%</div></div>
   <div class="stat-tile"><div class="stat-label">Avg est. Elo</div><div class="stat-value">{{ agg.avg_elo|round|int }}</div></div>
 </div>
 
@@ -29,17 +30,22 @@
   <p class="muted" style="margin:8px 0 0;font-size:12px">Left = oldest analyzed game, right = most recent. Lower is better.</p>
 </div>
 
+<h2>Blunder rate over time</h2>
+<div class="card">
+  {% if blunder_svg %}{{ blunder_svg|safe }}{% else %}<p class="muted">Not enough games yet.</p>{% endif %}
+  <p class="muted" style="margin:8px 0 0;font-size:12px">Left = oldest analyzed game, right = most recent. Blunders as % of moves played. Lower is better.</p>
+</div>
+
 <h2>Move-quality distribution</h2>
 <div class="card">
-  <div class="stat-grid">
-    <div class="stat-tile"><div class="stat-label"><span class="dot muted" style="display:inline-block;margin-right:5px"></span>Book</div><div class="stat-value">{{ agg.quality_totals.book_moves }}</div></div>
-    <div class="stat-tile"><div class="stat-label"><span class="dot good" style="display:inline-block;margin-right:5px"></span>Brilliant</div><div class="stat-value">{{ agg.quality_totals.brilliant_moves }}</div></div>
-    <div class="stat-tile"><div class="stat-label"><span class="dot good" style="display:inline-block;margin-right:5px"></span>Best</div><div class="stat-value">{{ agg.quality_totals.best_moves }}</div></div>
-    <div class="stat-tile"><div class="stat-label"><span class="dot good" style="display:inline-block;margin-right:5px"></span>Good</div><div class="stat-value">{{ agg.quality_totals.good_moves }}</div></div>
-    <div class="stat-tile"><div class="stat-label"><span class="dot warning" style="display:inline-block;margin-right:5px"></span>Inaccuracy</div><div class="stat-value">{{ agg.quality_totals.inaccuracies }}</div></div>
-    <div class="stat-tile"><div class="stat-label"><span class="dot serious" style="display:inline-block;margin-right:5px"></span>Mistake</div><div class="stat-value">{{ agg.quality_totals.mistakes }}</div></div>
-    <div class="stat-tile"><div class="stat-label"><span class="dot serious" style="display:inline-block;margin-right:5px"></span>Miss</div><div class="stat-value">{{ agg.quality_totals.misses }}</div></div>
-    <div class="stat-tile"><div class="stat-label"><span class="dot critical" style="display:inline-block;margin-right:5px"></span>Blunder</div><div class="stat-value">{{ agg.quality_totals.blunders }}</div></div>
+  <div class="quality-bars">
+    {% for seg in agg.quality_bar %}
+    <div class="quality-bar-row">
+      <span class="quality-bar-label"><span class="dot" style="background:var({{ seg.color }})"></span>{{ seg.label }}</span>
+      <div class="quality-bar-track"><div class="quality-bar-fill" style="width:{{ seg.pct_of_max }}%;background:var({{ seg.color }})"></div></div>
+      <span class="quality-bar-count">{{ seg.count }} <span class="muted">({{ fmt1(seg.pct) }}%)</span></span>
+    </div>
+    {% endfor %}
   </div>
 </div>
 
@@ -48,9 +54,9 @@
   <table>
     <thead><tr><th>Phase</th><th>Avg accuracy</th></tr></thead>
     <tbody>
-      <tr><td>Opening</td><td>{{ fmt1(agg.phase_perf.opening) }}{% if agg.phase_perf.opening is not none %}%{% endif %}</td></tr>
-      <tr><td>Middlegame</td><td>{{ fmt1(agg.phase_perf.middlegame) }}{% if agg.phase_perf.middlegame is not none %}%{% endif %}</td></tr>
-      <tr><td>Endgame</td><td>{{ fmt1(agg.phase_perf.endgame) }}{% if agg.phase_perf.endgame is not none %}%{% endif %}</td></tr>
+      <tr><td>Opening</td><td class="c-{{ accuracy_class(agg.phase_perf.opening) }}">{{ fmt1(agg.phase_perf.opening) }}{% if agg.phase_perf.opening is not none %}%{% endif %}</td></tr>
+      <tr><td>Middlegame</td><td class="c-{{ accuracy_class(agg.phase_perf.middlegame) }}">{{ fmt1(agg.phase_perf.middlegame) }}{% if agg.phase_perf.middlegame is not none %}%{% endif %}</td></tr>
+      <tr><td>Endgame</td><td class="c-{{ accuracy_class(agg.phase_perf.endgame) }}">{{ fmt1(agg.phase_perf.endgame) }}{% if agg.phase_perf.endgame is not none %}%{% endif %}</td></tr>
     </tbody>
   </table>
 </div>
@@ -61,7 +67,7 @@
     <thead><tr><th>Opening</th><th>ECO</th><th>Games</th><th>Avg accuracy</th></tr></thead>
     <tbody>
       {% for o in agg.most_played_openings %}
-      <tr><td>{{ o.name }}</td><td>{{ o.eco }}</td><td>{{ o.games }}</td><td>{{ fmt1(o.avg_accuracy) }}%</td></tr>
+      <tr><td>{{ o.name }}</td><td>{{ o.eco }}</td><td>{{ o.games }}</td><td class="c-{{ accuracy_class(o.avg_accuracy) }}">{{ fmt1(o.avg_accuracy) }}%</td></tr>
       {% else %}
       <tr><td colspan="4" class="muted">No data.</td></tr>
       {% endfor %}
@@ -75,7 +81,7 @@
     <thead><tr><th>Opening</th><th>ECO</th><th>Games</th><th>Avg accuracy</th></tr></thead>
     <tbody>
       {% for o in agg.best_performing_openings %}
-      <tr><td>{{ o.name }}</td><td>{{ o.eco }}</td><td>{{ o.games }}</td><td>{{ fmt1(o.avg_accuracy) }}%</td></tr>
+      <tr><td>{{ o.name }}</td><td>{{ o.eco }}</td><td>{{ o.games }}</td><td class="c-{{ accuracy_class(o.avg_accuracy) }}">{{ fmt1(o.avg_accuracy) }}%</td></tr>
       {% else %}
       <tr><td colspan="4" class="muted">Not enough repeat openings yet.</td></tr>
       {% endfor %}

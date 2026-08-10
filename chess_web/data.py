@@ -20,9 +20,10 @@ hand-edited/reordered.
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from chess_core import cara
 
@@ -87,7 +88,16 @@ def _opening_for(moves: Optional[List[Any]]) -> Tuple[Optional[str], Optional[st
     return None, None
 
 
-def _player_result(result: str, player_color: Optional[str]) -> Optional[str]:
+def player_side(headers: Mapping[str, str]) -> Optional[str]:
+    """"white"/"black" if PLAYER_NAME played this game, else None."""
+    if headers.get("White") == PLAYER_NAME:
+        return "white"
+    if headers.get("Black") == PLAYER_NAME:
+        return "black"
+    return None
+
+
+def player_result(result: str, player_color: Optional[str]) -> Optional[str]:
     """PGN Result ("1-0"/"0-1"/"1/2-1/2"/"*") -> "win"/"loss"/"draw" from the
     tracked player's side, or None if they're not in this game or it's unfinished."""
     if player_color is None or result not in ("1-0", "0-1", "1/2-1/2"):
@@ -96,6 +106,25 @@ def _player_result(result: str, player_color: Optional[str]) -> Optional[str]:
         return "draw"
     white_won = result == "1-0"
     return "win" if (white_won == (player_color == "white")) else "loss"
+
+
+_TERMINATION_RE = re.compile(r"\bwon (?:by|on)\s+(.+)$|\bdrawn by\s+(.+)$", re.IGNORECASE)
+
+
+def termination_reason(headers: Mapping[str, str]) -> Optional[str]:
+    """Short human label for how the game ended (e.g. "Resignation", "Time",
+    "Checkmate", "Agreement"), parsed from chess.com's Termination header
+    (e.g. "PLAYER won by resignation", "PLAYER won on time", "Game drawn by
+    agreement"). Falls back to the raw header text if it doesn't match that
+    shape, or None if there's no Termination header at all."""
+    text = headers.get("Termination")
+    if not text:
+        return None
+    m = _TERMINATION_RE.search(text)
+    if not m:
+        return text
+    reason = (m.group(1) or m.group(2) or "").strip().rstrip(".")
+    return reason[:1].upper() + reason[1:] if reason else text
 
 
 def game_list_rows() -> List[Dict[str, Any]]:
@@ -136,7 +165,12 @@ def game_list_rows() -> List[Dict[str, Any]]:
         else:
             row["player_color"], row["opponent"] = None, None
 
-        row["player_result"] = _player_result(result, row["player_color"])
+        row["player_result"] = player_result(result, row["player_color"])
+        row["player_accuracy"] = (
+            row["white_accuracy"] if row["player_color"] == "white"
+            else row["black_accuracy"] if row["player_color"] == "black"
+            else None
+        )
 
         rows.append(row)
 
@@ -201,6 +235,7 @@ def aggregate_stats(player_name: str = PLAYER_NAME) -> Dict[str, Any]:
     avg_accuracy = sum(g["stats"].accuracy for g in per_game) / total if total else 0.0
     avg_cpl = sum(g["stats"].average_cpl for g in per_game) / total if total else 0.0
     avg_elo = sum(g["stats"].estimated_elo for g in per_game) / total if total else 0.0
+    avg_blunder_rate = sum(g["stats"].blunder_rate for g in per_game) / total if total else 0.0
 
     quality_totals: Counter = Counter()
     for g in per_game:
@@ -213,6 +248,30 @@ def aggregate_stats(player_name: str = PLAYER_NAME) -> Dict[str, Any]:
         quality_totals["mistakes"] += s.mistakes
         quality_totals["misses"] += s.misses
         quality_totals["blunders"] += s.blunders
+
+    # (key in quality_totals, display label, CSS color var) -- ordered best to worst
+    # so the color bar reads as a quality gradient left-to-right. Reuses the same
+    # good/warning/serious/critical + brilliant status palette as the badges in
+    # game_detail.html (see app.py's _ASSESS_ICON) so colors mean the same thing
+    # everywhere in the app.
+    _QUALITY_SEGMENTS = (
+        ("brilliant_moves", "Brilliant", "--brilliant"),
+        ("best_moves", "Best", "--good"),
+        ("good_moves", "Good", "--good"),
+        ("book_moves", "Book", "--text-muted"),
+        ("inaccuracies", "Inaccuracy", "--warning"),
+        ("mistakes", "Mistake", "--serious"),
+        ("misses", "Miss", "--serious"),
+        ("blunders", "Blunder", "--critical"),
+    )
+    quality_total_moves = sum(quality_totals.values())
+    quality_max = max(quality_totals.values(), default=0)
+    quality_bar = [{
+        "key": key, "label": label, "color": color,
+        "count": quality_totals.get(key, 0),
+        "pct": (quality_totals.get(key, 0) / quality_total_moves * 100) if quality_total_moves else 0.0,
+        "pct_of_max": (quality_totals.get(key, 0) / quality_max * 100) if quality_max else 0.0,
+    } for key, label, color in _QUALITY_SEGMENTS]
 
     def phase_avg(phase_key: str) -> Optional[float]:
         vals = [g["phase"][phase_key].accuracy for g in per_game if g["phase"][phase_key].moves > 0]
@@ -245,13 +304,16 @@ def aggregate_stats(player_name: str = PLAYER_NAME) -> Dict[str, Any]:
     trend = [{
         "date": g["date"], "game_id": g["game_id"], "opponent": g["opponent"],
         "accuracy": g["stats"].accuracy, "cpl": g["stats"].average_cpl,
+        "blunder_rate": g["stats"].blunder_rate,
     } for g in per_game]
 
     return {
         "player_name": player_name,
         "total_games": total, "wins": wins, "losses": losses, "draws": draws,
         "avg_accuracy": avg_accuracy, "avg_cpl": avg_cpl, "avg_elo": avg_elo,
+        "avg_blunder_rate": avg_blunder_rate,
         "quality_totals": dict(quality_totals),
+        "quality_bar": quality_bar,
         "phase_perf": phase_perf,
         "most_played_openings": most_played,
         "best_performing_openings": best_performing,

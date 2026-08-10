@@ -56,10 +56,18 @@ def eval_graph(evaluation_data: Sequence[Tuple[int, float]], width: int = 680, h
 
 def trend_line(points: Sequence[Tuple[float, float]], width: int = 680, height: int = 140,
                y_min: Optional[float] = None, y_max: Optional[float] = None,
-               color_var: str = "--fill") -> str:
+               color_var: str = "--fill", y_fmt: Optional[callable] = None,
+               x_start_label: Optional[str] = None, x_end_label: Optional[str] = None) -> str:
     """points: (x, y) pairs, x ascending (e.g. a game index). Used for the /stats
-    accuracy/CPL-over-time charts.
+    accuracy/CPL/blunder-rate-over-time charts.
+
+    Draws 3 horizontal y-gridlines (labelled with `y_fmt`, default one-decimal) plus
+    an end-of-line value label, and -- if `x_start_label`/`x_end_label` are given --
+    two x-axis labels under the first/last point. Deliberately just the two end
+    labels rather than a full tick axis: with a handful of games plotted by index,
+    intermediate ticks wouldn't map to anything meaningful.
     """
+    y_fmt = y_fmt or (lambda v: f'{v:.1f}')
     if not points:
         return f'<svg viewBox="0 0 {width} {height}" width="100%" height="{height}"><rect width="{width}" height="{height}" style="fill:var(--card)"/></svg>'
     if len(points) == 1:
@@ -74,21 +82,44 @@ def trend_line(points: Sequence[Tuple[float, float]], width: int = 680, height: 
     if y_hi - y_lo < 1e-9:
         y_hi = y_lo + 1.0
 
-    pad = 8
-    plot_w = width - 2 * pad
-    plot_h = height - 2 * pad
+    pad_left = 38
+    pad_right = 34
+    pad_top = 10
+    pad_bottom = 18 if (x_start_label or x_end_label) else 8
+    plot_w = width - pad_left - pad_right
+    plot_h = height - pad_top - pad_bottom
 
     def x_for(x: float) -> float:
-        return pad + (x - x_min) / x_span * plot_w
+        return pad_left + (x - x_min) / x_span * plot_w
 
     def y_for(y: float) -> float:
-        return pad + (1 - (y - y_lo) / (y_hi - y_lo)) * plot_h
+        return pad_top + (1 - (y - y_lo) / (y_hi - y_lo)) * plot_h
 
     path_pts = " ".join(f"{x_for(x):.1f},{y_for(y):.1f}" for x, y in points)
     last_x, last_y = points[-1]
 
+    y_ticks = [y_hi, (y_lo + y_hi) / 2, y_lo]
+    gridlines = "\n  ".join(
+        f'<line x1="{pad_left}" y1="{y_for(t):.1f}" x2="{width - pad_right}" y2="{y_for(t):.1f}" '
+        f'style="stroke:var(--gridline);stroke-width:1"/>'
+        f'<text x="{pad_left - 6}" y="{y_for(t):.1f}" dy="3.5" text-anchor="end" '
+        f'style="font-size:10px;fill:var(--text-muted)">{y_fmt(t)}</text>'
+        for t in y_ticks
+    )
+
+    x_labels = ""
+    if x_start_label:
+        x_labels += (f'<text x="{pad_left}" y="{height - 5}" text-anchor="start" '
+                     f'style="font-size:10px;fill:var(--text-muted)">{x_start_label}</text>')
+    if x_end_label:
+        x_labels += (f'<text x="{width - pad_right}" y="{height - 5}" text-anchor="end" '
+                     f'style="font-size:10px;fill:var(--text-muted)">{x_end_label}</text>')
+
     return f'''<svg viewBox="0 0 {width} {height}" width="100%" height="{height}" preserveAspectRatio="none" role="img" aria-label="Trend chart">
   <rect x="0" y="0" width="{width}" height="{height}" style="fill:var(--card)"/>
+  {gridlines}
   <polyline points="{path_pts}" style="fill:none;stroke:var({color_var});stroke-width:2" stroke-linejoin="round" stroke-linecap="round"/>
   <circle cx="{x_for(last_x):.1f}" cy="{y_for(last_y):.1f}" r="3" style="fill:var({color_var})"/>
+  <text x="{x_for(last_x) + 7:.1f}" y="{y_for(last_y):.1f}" dy="3.5" text-anchor="start" style="font-size:10.5px;font-weight:600;fill:var(--text-secondary)">{y_fmt(last_y)}</text>
+  {x_labels}
 </svg>'''

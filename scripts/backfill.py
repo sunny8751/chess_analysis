@@ -68,7 +68,7 @@ def parse_args() -> argparse.Namespace:
         dest="skip_existing",
         action="store_false",
         default=True,
-        help="Re-analyze and re-append games even if a game with the same [Site] tag is already in --output",
+        help="Re-analyze and re-append games even if a game with the same [Link] tag is already in --output",
     )
     parser.add_argument(
         "--analysis-timeout",
@@ -109,14 +109,14 @@ def main() -> None:
 
     output_path = Path(args.output)
 
-    existing_sites = set()
+    existing_links = set()
     if args.skip_existing and output_path.exists():
         for existing_game, _moves in store.load_games(output_path):
-            site = existing_game.headers.get("Site")
-            if site:
-                existing_sites.add(site)
-        if existing_sites:
-            print(f"{len(existing_sites)} already-analyzed game(s) found in {output_path}; duplicates will be skipped.")
+            link = existing_game.headers.get("Link")
+            if link:
+                existing_links.add(link)
+        if existing_links:
+            print(f"{len(existing_links)} already-analyzed game(s) found in {output_path}; duplicates will be skipped.")
 
     engine = Engine(args.stockfish, threads=args.threads, multipv=3, identifier="backfill")
     print(f"Starting engine: {args.stockfish} (threads={args.threads}, depth={args.depth}, movetime={args.movetime}ms)")
@@ -137,13 +137,13 @@ def main() -> None:
                 failed += 1
                 continue
 
-            site = game.headers.get("Site", "")
+            link = game.headers.get("Link", "")
             white = game.headers.get("White", "?")
             black = game.headers.get("Black", "?")
             result = game.headers.get("Result", "*")
             date = game.headers.get("Date", "????.??.??")
 
-            if args.skip_existing and site and site in existing_sites:
+            if args.skip_existing and link and link in existing_links:
                 print(f"[{i}/{len(pgn_list)}] Skip (already analyzed): {date} {white} vs {black} ({result})")
                 skipped += 1
                 continue

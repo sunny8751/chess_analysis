@@ -3,7 +3,11 @@
 {% block content %}
 <h1>{{ headers.White }} vs {{ headers.Black }}</h1>
 <p class="sub">
-  {{ headers.Date or headers.UTCDate }} &middot; Result {{ result }}
+  {{ headers.Date or headers.UTCDate }}
+  {% if player_result %} &middot; <span class="result-tag {{ player_result }}">{{ player_result|capitalize }}</span>
+  {% else %} &middot; Result {{ result }}
+  {% endif %}
+  {% if termination %}<span class="muted">({{ termination }})</span>{% endif %}
   {% set opening_name = (move_rows | selectattr('data.opening_name') | map(attribute='data.opening_name') | list | last) %}
   {% set opening_eco = (move_rows | selectattr('data.eco') | map(attribute='data.eco') | list | last) %}
   {% if opening_name %} &middot; {{ opening_name }}{% if opening_eco %} ({{ opening_eco }}){% endif %}{% endif %}
@@ -15,7 +19,12 @@
 
 <div class="board-panel">
   <div class="board-wrap">
-    <img id="board-img" src="{{ positions[0].svg_data_uri }}" alt="Board position">
+    <div class="board-img-frame">
+      <img id="board-img" src="{{ positions[0].svg_data_uri }}" alt="Board position">
+      <img id="anim-piece-1" class="anim-piece" alt="">
+      <img id="anim-piece-2" class="anim-piece" alt="">
+      <div id="board-move-icon" class="board-move-icon" style="display:none"></div>
+    </div>
     <div class="board-controls">
       <button id="btn-first" type="button" title="Start">&laquo;</button>
       <button id="btn-prev" type="button" title="Previous move">&lsaquo; Prev</button>
@@ -24,7 +33,11 @@
     </div>
     <div id="ply-caption" class="ply-caption">Starting position</div>
   </div>
-  <div class="move-list-panel table-wrap">
+  <div class="move-list-panel">
+    <div id="current-highlight" class="highlight-item current-highlight" style="display:none">
+      <span class="hi-move"></span><span class="hi-desc"></span>
+    </div>
+    <div class="table-wrap">
     <table>
       <thead>
         <tr><th>#</th><th>White</th><th>Eval</th><th class="cpl-cell">CPL</th><th>Black</th><th>Eval</th><th class="cpl-cell">CPL</th></tr>
@@ -34,12 +47,12 @@
         <tr class="ply-row" data-white-ply="{{ mr.white_ply }}" data-black-ply="{{ mr.black_ply }}">
           <td>{{ mr.data.move_number }}</td>
           <td {% if mr.data.white_move %}onclick="setPly({{ mr.white_ply }})" style="cursor:pointer"{% endif %} title="{{ mr.data.assess_white }}">
-            {% if mr.data.white_move %}<span class="badge"><span class="dot {{ mr.white_badge }}"></span>{{ mr.data.white_move }}</span>{% endif %}
+            {% if mr.data.white_move %}<span class="badge"><span class="assess-icon {{ mr.white_badge.cls }}">{{ mr.white_badge.icon }}</span>{{ mr.data.white_move }}</span>{% endif %}
           </td>
           <td>{{ mr.data.eval_white or '' }}</td>
           <td class="cpl-cell">{{ mr.data.cpl_white or '' }}{% if mr.data.best_white and mr.data.assess_white not in ('Best Move', 'Book Move') %}<br><span class="muted">best: {{ mr.data.best_white }}</span>{% endif %}</td>
           <td {% if mr.data.black_move %}onclick="setPly({{ mr.black_ply }})" style="cursor:pointer"{% endif %} title="{{ mr.data.assess_black }}">
-            {% if mr.data.black_move %}<span class="badge"><span class="dot {{ mr.black_badge }}"></span>{{ mr.data.black_move }}</span>{% endif %}
+            {% if mr.data.black_move %}<span class="badge"><span class="assess-icon {{ mr.black_badge.cls }}">{{ mr.black_badge.icon }}</span>{{ mr.data.black_move }}</span>{% endif %}
           </td>
           <td>{{ mr.data.eval_black or '' }}</td>
           <td class="cpl-cell">{{ mr.data.cpl_black or '' }}{% if mr.data.best_black and mr.data.assess_black not in ('Best Move', 'Book Move') %}<br><span class="muted">best: {{ mr.data.best_black }}</span>{% endif %}</td>
@@ -47,23 +60,44 @@
         {% endfor %}
       </tbody>
     </table>
+    </div>
   </div>
 </div>
 
+<script id="highlights-data" type="application/json">{{ (summary.highlights or [])|tojson }}</script>
 <script id="positions-data" type="application/json">{{ positions|tojson }}</script>
 <script>
 (function () {
   var positions = JSON.parse(document.getElementById('positions-data').textContent);
+  var highlights = JSON.parse(document.getElementById('highlights-data').textContent);
+  var ANIM_MS = 180;
   var ply = 0;
+  var animating = false;
   var img = document.getElementById('board-img');
   var caption = document.getElementById('ply-caption');
   var btnFirst = document.getElementById('btn-first');
   var btnPrev = document.getElementById('btn-prev');
   var btnNext = document.getElementById('btn-next');
   var btnLast = document.getElementById('btn-last');
+  var curHighlight = document.getElementById('current-highlight');
+  var curHighlightMove = curHighlight.querySelector('.hi-move');
+  var curHighlightDesc = curHighlight.querySelector('.hi-desc');
+  var boardIcon = document.getElementById('board-move-icon');
+  var frame = document.querySelector('.board-img-frame');
+  var animPieces = [document.getElementById('anim-piece-1'), document.getElementById('anim-piece-2')];
 
-  function render() {
-    var p = positions[ply];
+  function highlightForPosition(p) {
+    var matches = highlights.filter(function (hl) {
+      var end = hl.move_number_end || hl.move_number;
+      if (p.move_number < hl.move_number || p.move_number > end) return false;
+      return end !== hl.move_number || hl.is_white === p.is_white_move;
+    });
+    if (!matches.length) return null;
+    matches.sort(function (a, b) { return (b.priority || 0) - (a.priority || 0); });
+    return matches[0];
+  }
+
+  function applyState(p) {
     img.src = p.svg_data_uri;
     if (p.san) {
       caption.textContent = (p.is_white_move ? (p.move_number + '. ') : (p.move_number + '... ')) + p.san;
@@ -78,12 +112,106 @@
       var active = (parseInt(r.dataset.whitePly, 10) === ply) || (parseInt(r.dataset.blackPly, 10) === ply);
       r.classList.toggle('active', active);
     }
+    var hl = highlightForPosition(p);
+    if (hl) {
+      curHighlightMove.textContent = hl.move_notation;
+      curHighlightDesc.textContent = hl.description;
+      curHighlight.style.display = '';
+    } else {
+      curHighlight.style.display = 'none';
+    }
+    if (p.badge && p.badge.icon && p.to_x_pct != null) {
+      boardIcon.textContent = p.badge.icon;
+      boardIcon.className = 'board-move-icon ' + p.badge.cls;
+      boardIcon.style.left = p.to_x_pct + '%';
+      boardIcon.style.top = p.to_y_pct + '%';
+      boardIcon.style.display = 'flex';
+    } else {
+      boardIcon.style.display = 'none';
+    }
     window.currentPly = ply;
   }
 
+  function hidePieces() {
+    animPieces.forEach(function (el) { el.style.display = 'none'; });
+  }
+
+  // Slides the moved piece (and, for castling, the rook) from its old square
+  // to its new one instead of just swapping the board image, one ply at a
+  // time in either direction -- `moveData` is always the *forward* move
+  // between the two plies; `forward` just picks which end is "from".
+  //
+  // Positioned with a fixed-px `transform`, not percentage `left`/`top`:
+  // the square size and both endpoints are computed once up front from the
+  // frame's current pixel size, so nothing recomputes mid-transition even if
+  // something else on the page reflows -- which is what made the old
+  // percentage-based version visibly resize while sliding.
+  function animateStep(target) {
+    var forward = target > ply;
+    var moveData = forward ? positions[target] : positions[ply];
+    var rect = frame.getBoundingClientRect();
+    var squarePx = rect.width / 8;
+
+    function toPx(xPct, yPct) {
+      return { x: (xPct / 100) * rect.width - squarePx / 2, y: (yPct / 100) * rect.height - squarePx / 2 };
+    }
+
+    var steps = [{
+      el: animPieces[0], svg: moveData.moved_piece_svg,
+      from: toPx(forward ? moveData.anim_from_x_pct : moveData.anim_to_x_pct,
+                 forward ? moveData.anim_from_y_pct : moveData.anim_to_y_pct),
+      to: toPx(forward ? moveData.anim_to_x_pct : moveData.anim_from_x_pct,
+               forward ? moveData.anim_to_y_pct : moveData.anim_from_y_pct),
+    }];
+    if (moveData.castle_rook) {
+      var r = moveData.castle_rook;
+      steps.push({
+        el: animPieces[1], svg: r.piece_svg,
+        from: toPx(forward ? r.from_x_pct : r.to_x_pct, forward ? r.from_y_pct : r.to_y_pct),
+        to: toPx(forward ? r.to_x_pct : r.from_x_pct, forward ? r.to_y_pct : r.from_y_pct),
+      });
+    }
+
+    animating = true;
+    // Swap to the "transit" board render (post-move position with the flying
+    // piece(s) erased from their landing square) so the static image doesn't
+    // keep drawing them at rest -- doubled up with the flying copies -- for
+    // the whole transition.
+    img.src = moveData.transit_svg_data_uri;
+    steps.forEach(function (s) {
+      s.el.src = s.svg;
+      s.el.style.width = squarePx + 'px';
+      s.el.style.height = squarePx + 'px';
+      s.el.style.transition = 'none';
+      s.el.style.transform = 'translate(' + s.from.x + 'px, ' + s.from.y + 'px)';
+      s.el.style.display = 'block';
+    });
+    // Force layout so the "from" position is committed before animating to "to".
+    void animPieces[0].offsetWidth;
+    requestAnimationFrame(function () {
+      steps.forEach(function (s) {
+        s.el.style.transition = 'transform ' + ANIM_MS + 'ms ease';
+        s.el.style.transform = 'translate(' + s.to.x + 'px, ' + s.to.y + 'px)';
+      });
+    });
+    setTimeout(function () {
+      hidePieces();
+      ply = target;
+      applyState(positions[ply]);
+      animating = false;
+    }, ANIM_MS);
+  }
+
   window.setPly = function (n) {
-    ply = Math.max(0, Math.min(positions.length - 1, n));
-    render();
+    if (animating) return;
+    var target = Math.max(0, Math.min(positions.length - 1, n));
+    if (target === ply) return;
+    if (Math.abs(target - ply) === 1) {
+      animateStep(target);
+    } else {
+      ply = target;
+      applyState(positions[ply]);
+    }
   };
 
   btnFirst.addEventListener('click', function () { setPly(0); });
@@ -95,7 +223,7 @@
     if (e.key === 'ArrowRight') setPly(ply + 1);
   });
 
-  render();
+  applyState(positions[0]);
 })();
 </script>
 
@@ -159,8 +287,9 @@
 <div class="card">{{ eval_svg|safe }}</div>
 
 {% if summary.highlights %}
-<h2>Highlights</h2>
-<div class="card">
+<details class="card">
+  <summary>Highlights</summary>
+  <div style="margin-top:12px">
   {% for phase_key, phase_label in [('opening', 'Opening'), ('middlegame', 'Middlegame'), ('endgame', 'Endgame')] %}
     {% set items = highlights_by_phase[phase_key] %}
     {% if items %}
@@ -172,7 +301,8 @@
     {% endfor %}
     {% endif %}
   {% endfor %}
-</div>
+  </div>
+</details>
 {% endif %}
 
 <h2>Ask the AI</h2>

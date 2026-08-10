@@ -84,6 +84,32 @@ here (`scripts/serve.py`) or mounted inside another Flask app (WooBoard)
 without changes. `{% if hub %}` in `chess/base.html` shows hub chrome (home
 button, project switcher) only when mounted; silent when run standalone.
 
+### Deploying (live site runs via WooBoard, not standalone)
+
+`scripts/serve.py` above is for local dev only. The actual live site is
+`chess_bp` mounted inside `../woo_board` (`sunny8751/woo_board`), which runs
+as the `wooboard-web` systemd service on an Oracle Cloud VM reachable only
+over Tailscale — see `woo_board`'s own README for the one-time VM setup.
+This repo is pulled into `woo_board` as a git submodule at
+`apps/chess_analysis`, so a change here isn't live until it's threaded
+through that submodule pointer and the VM picks it up:
+
+```sh
+# 1. here: push whatever you want live
+git push origin main
+
+# 2. in woo_board: bump the submodule pointer to this repo's new HEAD, commit, push
+cd ../woo_board
+git submodule update --remote apps/chess_analysis
+git add apps/chess_analysis && git commit -m "Bump chess_analysis: <what changed>"
+git push origin main
+
+# 3. on the VM (over Tailscale, user `opc`)
+ssh opc@<oracle-vm-tailscale-ip>
+cd woo_board && git pull && git submodule update --init --recursive
+sudo systemctl restart wooboard-web
+```
+
 ### AI chat
 
 Server-side, using the official `anthropic` Python SDK (`claude-opus-5`) -

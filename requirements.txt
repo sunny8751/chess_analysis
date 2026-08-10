@@ -1,8 +1,12 @@
 # chess_analysis: headless CARA adapter (chess_core) + Flask web layer (chess_web).
 #
-# PyQt6 is intentionally NOT listed here: vendor/CARA's own requirements.txt
-# needs it for the desktop app, but chess_core/chess_web only import CARA's
-# app.services/app.models layer, which is Qt-free (see chess_core/cara.py).
+# PyQt6 IS required here, even though this app never opens a window: several
+# of CARA's app.models modules (e.g. moveslist_model.py, which defines the
+# plain MoveData dataclass we actually use) also define an unrelated
+# QAbstractTableModel class in the same file, so importing the module at all
+# needs PyQt6 installed. No QApplication/display is ever created - defining
+# a QObject subclass doesn't require one, only running Qt's event loop does.
+PyQt6>=6.6.0
 flask>=3.1.0
 python-chess>=1.999
 requests>=2.31.0

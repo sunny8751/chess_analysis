@@ -108,11 +108,15 @@ def index():
     return games_list()
 
 
+GAMES_LIST_LIMIT = 100
+
+
 @chess_bp.route('/games')
 def games_list():
-    rows = D.game_list_rows()
+    total_games = len(D.all_games())
+    rows = D.game_list_rows(limit=GAMES_LIST_LIMIT)
     return render_template('chess/games_list.html', active='games', rows=rows,
-                           player_name=D.PLAYER_NAME)
+                           total_games=total_games, player_name=D.PLAYER_NAME)
 
 
 @chess_bp.route('/games/<int:game_id>')

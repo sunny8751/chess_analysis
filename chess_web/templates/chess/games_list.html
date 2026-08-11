@@ -2,7 +2,13 @@
 {% block title %}Games — chess_analysis{% endblock %}
 {% block content %}
 <h1>Games</h1>
-<p class="sub">{{ rows|length }} game{{ '' if rows|length == 1 else 's' }} in data/games.pgn, newest first.</p>
+<p class="sub">
+  {% if total_games and rows|length < total_games %}
+    Showing the {{ rows|length }} most recent of {{ total_games }} games. See <a href="{{ url_for('.stats') }}">stats</a> for aggregates across the full history.
+  {% else %}
+    {{ rows|length }} game{{ '' if rows|length == 1 else 's' }} in data/games.pgn, newest first.
+  {% endif %}
+</p>
 
 <div class="table-wrap">
   <table>

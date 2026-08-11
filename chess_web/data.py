@@ -127,10 +127,24 @@ def termination_reason(headers: Mapping[str, str]) -> Optional[str]:
     return reason[:1].upper() + reason[1:] if reason else text
 
 
-def game_list_rows() -> List[Dict[str, Any]]:
-    """One row per game in data/games.pgn, newest first, for the /games list page."""
+def game_list_rows(limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    """One row per game in data/games.pgn, newest first, for the /games list page.
+
+    Building a row means computing a full GameSummary, which stops being "cheap
+    across every game" once the history is thousands of games long. If `limit` is
+    given and smaller than the total, only the `limit` most recent games (by date)
+    get summarized -- picking that subset is a cheap headers-only sort over the
+    already-cached parse from all_games(), so the O(games) accuracy computation
+    only ever runs over what's actually going to be shown.
+    """
+    games = all_games()
+    if limit is not None and limit < len(games):
+        games = sorted(
+            games, key=lambda t: t[1].headers.get("Date") or t[1].headers.get("UTCDate") or "", reverse=True
+        )[:limit]
+
     rows: List[Dict[str, Any]] = []
-    for game_id, game, moves in all_games():
+    for game_id, game, moves in games:
         h = game.headers
         result = h.get("Result", "*")
         white = h.get("White", "?")
@@ -222,18 +236,25 @@ def opening_mistakes(eco: str, name: str, player_name: str = PLAYER_NAME) -> Lis
     return out
 
 
+_stats_cache: Dict[str, Any] = {"key": None, "stats": None}
+
+
 def aggregate_stats(player_name: str = PLAYER_NAME) -> Dict[str, Any]:
     """Aggregate PlayerStatistics/PhaseStatistics across every analyzed game featuring
-    `player_name`, for the /stats page.
-
-    Deliberately NOT calling CARA's own `PlayerStatsService.aggregate_player_statistics()`:
-    that method farms games out to a `ProcessPoolExecutor` and expects a `GameController`
-    / `DatabaseModel` (CARA's in-app SQLite-ish game database abstraction) that this
-    flat-PGN, no-desktop-app project doesn't have. Building the aggregate directly from
-    `GameSummaryService.calculate_summary()` per game (same primitive
-    `_process_game_for_stats()` uses internally) is simpler and plenty fast for a personal
-    dataset of a few dozen games -- see the top-level report for the full rationale.
+    `player_name`, for the /stats page. Cached until data/games.pgn's mtime changes,
+    same pattern as _load_raw() -- recomputing a GameSummary for the full history on
+    every request stopped being "plenty fast" once that history grew past a few
+    hundred games (see the docstring this replaced for the original, now-stale claim).
     """
+    mtime = GAMES_PGN.stat().st_mtime if GAMES_PGN.exists() else None
+    cache_key = (mtime, player_name)
+    if _stats_cache["key"] != cache_key:
+        _stats_cache["stats"] = _compute_aggregate_stats(player_name)
+        _stats_cache["key"] = cache_key
+    return _stats_cache["stats"]
+
+
+def _compute_aggregate_stats(player_name: str) -> Dict[str, Any]:
     per_game: List[Dict[str, Any]] = []
     for game_id, game, moves in all_games():
         if not moves:

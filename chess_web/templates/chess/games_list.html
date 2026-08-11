@@ -3,11 +3,8 @@
 {% block content %}
 <h1>Games</h1>
 <p class="sub">
-  {% if total_games and rows|length < total_games %}
-    Showing the {{ rows|length }} most recent of {{ total_games }} games. See <a href="{{ url_for('.stats') }}">stats</a> for aggregates across the full history.
-  {% else %}
-    {{ rows|length }} game{{ '' if rows|length == 1 else 's' }} in data/games.pgn, newest first.
-  {% endif %}
+  {{ total_games }} game{{ '' if total_games == 1 else 's' }} in data/games.pgn, newest first{% if total_games > rows|length %} — scroll to load more{% endif %}.
+  See <a href="{{ url_for('.stats') }}">stats</a> for aggregates across the full history.
 </p>
 
 <div class="table-wrap">
@@ -21,25 +18,64 @@
         <th>Accuracy</th>
       </tr>
     </thead>
-    <tbody>
-      {% for row in rows %}
-      <tr class="clickable" onclick="location.href='{{ url_for('.game_detail', game_id=row.game_id) }}'">
-        <td>{{ row.date }}</td>
-        <td>{% if row.player_color %}<span class="color-tag {{ row.player_color }}"><span class="dot"></span>{{ row.player_color|capitalize }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
-        <td>
-          {% if row.player_result %}<span class="result-tag {{ row.player_result }}">{{ row.player_result|capitalize }}</span>
-          {% else %}<span class="muted">{{ row.result }}</span>{% endif %}
-        </td>
-        <td>
-          {% if row.opening_name %}{{ row.opening_name }}{% if row.eco %} <span class="muted">({{ row.eco }})</span>{% endif %}
-          {% else %}<span class="muted">—</span>{% endif %}
-        </td>
-        <td>{{ fmt_pct(row.player_accuracy) }}{% if row.player_accuracy is not none %}%{% endif %}</td>
-      </tr>
+    <tbody id="games-tbody">
+      {% if rows %}
+        {% include "chess/_game_rows.html" %}
       {% else %}
       <tr><td colspan="5" class="muted">No games found. Run scripts/backfill.py to populate data/games.pgn.</td></tr>
-      {% endfor %}
+      {% endif %}
     </tbody>
   </table>
 </div>
+<div id="games-sentinel" style="height: 1px;"></div>
+<p id="games-loading" class="muted" style="display: none;">Loading more games…</p>
+
+<script>
+(function () {
+  var tbody = document.getElementById('games-tbody');
+  var sentinel = document.getElementById('games-sentinel');
+  var loading = document.getElementById('games-loading');
+  var rowsUrl = {{ url_for('.games_rows')|tojson }};
+  var offset = {{ rows|length }};
+  var limit = {{ page_size }};
+  var done = {{ 'true' if rows|length < page_size else 'false' }};
+  var fetching = false;
+
+  if (done || !sentinel) {
+    if (sentinel) sentinel.remove();
+    return;
+  }
+
+  function loadMore() {
+    if (fetching || done) return;
+    fetching = true;
+    loading.style.display = '';
+
+    fetch(rowsUrl + '?offset=' + offset + '&limit=' + limit)
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        tbody.insertAdjacentHTML('beforeend', res.html);
+        offset += res.count;
+        if (res.count < limit) {
+          done = true;
+          observer.disconnect();
+          sentinel.remove();
+        }
+      })
+      .catch(function () {
+        done = true;
+        observer.disconnect();
+      })
+      .then(function () {
+        fetching = false;
+        loading.style.display = 'none';
+      });
+  }
+
+  var observer = new IntersectionObserver(function (entries) {
+    if (entries[0].isIntersecting) loadMore();
+  });
+  observer.observe(sentinel);
+})();
+</script>
 {% endblock %}

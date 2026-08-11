@@ -1,0 +1,15 @@
+{% for row in rows %}
+<tr class="clickable" onclick="location.href='{{ url_for('.game_detail', game_id=row.game_id) }}'">
+  <td>{{ row.date }}</td>
+  <td>{% if row.player_color %}<span class="color-tag {{ row.player_color }}"><span class="dot"></span>{{ row.player_color|capitalize }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+  <td>
+    {% if row.player_result %}<span class="result-tag {{ row.player_result }}">{{ row.player_result|capitalize }}</span>
+    {% else %}<span class="muted">{{ row.result }}</span>{% endif %}
+  </td>
+  <td>
+    {% if row.opening_name %}{{ row.opening_name }}{% if row.eco %} <span class="muted">({{ row.eco }})</span>{% endif %}
+    {% else %}<span class="muted">—</span>{% endif %}
+  </td>
+  <td>{{ fmt_pct(row.player_accuracy) }}{% if row.player_accuracy is not none %}%{% endif %}</td>
+</tr>
+{% endfor %}

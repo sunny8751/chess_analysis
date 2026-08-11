@@ -52,6 +52,14 @@
     <div id="current-highlight" class="highlight-item current-highlight" style="display:none">
       <span class="hi-move"></span><span class="hi-desc"></span>
     </div>
+  </div>
+  <div class="move-list-panel">
+    {% if mistake_steps %}
+    <div class="board-tabs" role="tablist">
+      <button type="button" class="board-tab active" data-tab="moves">All Moves</button>
+      <button type="button" class="board-tab" data-tab="coaching">Coaching<span id="coaching-tab-spinner" class="spinner" style="display:none"></span></button>
+    </div>
+    {% endif %}
     <div class="card explain-panel" id="explain-panel-card">
       <div class="explain-header">
         <span id="explain-subtitle" class="muted">Select a move above to ask why.</span>
@@ -64,14 +72,6 @@
         <button id="explain-chat-send" type="submit">Send</button>
       </form>
     </div>
-  </div>
-  <div class="move-list-panel">
-    {% if mistake_steps %}
-    <div class="board-tabs" role="tablist">
-      <button type="button" class="board-tab active" data-tab="moves">All Moves</button>
-      <button type="button" class="board-tab" data-tab="coaching">Coaching<span id="coaching-tab-spinner" class="spinner" style="display:none"></span></button>
-    </div>
-    {% endif %}
     <div id="panel-moves" class="table-wrap">
     <table>
       <thead>

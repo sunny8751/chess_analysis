@@ -25,12 +25,6 @@
       <img id="anim-piece-2" class="anim-piece" alt="">
       <div id="board-move-icon" class="board-move-icon" style="display:none"></div>
     </div>
-    {% if mistake_steps %}
-    <div class="board-tabs" role="tablist">
-      <button type="button" class="board-tab active" data-tab="moves">All Moves</button>
-      <button type="button" class="board-tab" data-tab="coaching">Coaching<span id="coaching-tab-spinner" class="spinner" style="display:none"></span></button>
-    </div>
-    {% endif %}
     <div class="board-controls">
       <button id="btn-first" type="button" title="Start">&laquo;</button>
       <button id="btn-prev" type="button" title="Previous">&lsaquo; Prev</button>
@@ -64,6 +58,12 @@
     </div>
   </div>
   <div class="move-list-panel">
+    {% if mistake_steps %}
+    <div class="board-tabs" role="tablist">
+      <button type="button" class="board-tab active" data-tab="moves">All Moves</button>
+      <button type="button" class="board-tab" data-tab="coaching">Coaching<span id="coaching-tab-spinner" class="spinner" style="display:none"></span></button>
+    </div>
+    {% endif %}
     <div id="current-highlight" class="highlight-item current-highlight" style="display:none">
       <span class="hi-move"></span><span class="hi-desc"></span>
     </div>
@@ -207,6 +207,15 @@
     explainPanelCard.style.display = activeTab === 'coaching' ? 'none' : '';
     if (highlightControls) highlightControls.style.display = activeTab === 'moves' ? '' : 'none';
     if (lessonControls) lessonControls.style.display = activeTab === 'coaching' ? '' : 'none';
+
+    var hl = activeTab === 'moves' ? highlightForPosition(p) : null;
+    if (hl) {
+      curHighlightMove.textContent = hl.move_notation;
+      curHighlightDesc.textContent = hl.description;
+      curHighlight.style.display = '';
+    } else {
+      curHighlight.style.display = 'none';
+    }
 
     if (activeTab === 'moves') {
       var activeRow = null;
@@ -353,15 +362,7 @@
       caption.textContent = 'Starting position';
     }
     updateNavButtons();
-    var hl = highlightForPosition(p);
     updateSidePanel(p);
-    if (hl) {
-      curHighlightMove.textContent = hl.move_notation;
-      curHighlightDesc.textContent = hl.description;
-      curHighlight.style.display = '';
-    } else {
-      curHighlight.style.display = 'none';
-    }
     if (p.badge && p.badge.icon && p.to_x_pct != null) {
       boardIcon.textContent = p.badge.icon;
       boardIcon.className = 'board-move-icon ' + p.badge.cls;

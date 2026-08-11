@@ -118,6 +118,7 @@
 <script>
 (function () {
   var positions = JSON.parse(document.getElementById('positions-data').textContent);
+  var boardOrientation = {{ 'true' if orientation else 'false' }};
   var highlights = JSON.parse(document.getElementById('highlights-data').textContent);
   var mistakeSteps = JSON.parse(document.getElementById('mistake-steps-data').textContent);
   var ANIM_MS = 180;
@@ -833,6 +834,7 @@
       body: JSON.stringify({
         fen: fen, from: fromSq || null, to: toSq || null,
         arrow_from: arrowFrom || null, arrow_to: arrowTo || null,
+        orientation: boardOrientation,
       })
     }).then(function (resp) { return resp.json(); }).then(function (data) {
       if (myToken !== sandboxRenderToken) return;

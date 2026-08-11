@@ -36,7 +36,8 @@ _TIMEOUT_S = 15.0
 
 
 def render_position(fen: str, from_uci: Optional[str] = None, to_uci: Optional[str] = None,
-                    size: int = 400, arrow_from: Optional[str] = None, arrow_to: Optional[str] = None) -> str:
+                    size: int = 400, arrow_from: Optional[str] = None, arrow_to: Optional[str] = None,
+                    orientation: bool = chess.WHITE) -> str:
     """SVG data-URI for `fen`, with the from/to squares highlighted as the
     last move when given (both or neither -- a partial pair is ignored), and
     a green arrow baked in from arrow_from to arrow_to when given -- same
@@ -50,7 +51,7 @@ def render_position(fen: str, from_uci: Optional[str] = None, to_uci: Optional[s
     arrows = []
     if arrow_from and arrow_to:
         arrows = [chess.svg.Arrow(chess.parse_square(arrow_from), chess.parse_square(arrow_to), color="green")]
-    return B.svg_data_uri(board, lastmove, size, arrows=arrows)
+    return B.svg_data_uri(board, lastmove, size, arrows=arrows, orientation=orientation)
 
 
 def _best_move_squares(result) -> tuple:

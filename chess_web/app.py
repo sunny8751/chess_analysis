@@ -228,7 +228,7 @@ def game_detail(game_id):
     return render_template(
         'chess/game_detail.html', active='games',
         game_id=game_id, headers=h, result=result,
-        summary=summary, positions=positions, eval_svg=eval_svg,
+        summary=summary, positions=positions, eval_svg=eval_svg, orientation=orientation,
         move_rows=move_rows, highlight_rows=highlight_rows,
         player_name=D.PLAYER_NAME, player_result=player_result,
         termination=termination, mistake_steps=mistake_steps,
@@ -384,12 +384,14 @@ def api_sandbox_render():
     to_uci = payload.get('to')
     arrow_from = payload.get('arrow_from')
     arrow_to = payload.get('arrow_to')
+    orientation = payload.get('orientation', True)
 
     if not fen:
         return jsonify({'error': 'fen is required'}), 400
     try:
         svg_data_uri = S.render_position(fen, from_uci, to_uci, size=BOARD_SIZE,
-                                         arrow_from=arrow_from, arrow_to=arrow_to)
+                                         arrow_from=arrow_from, arrow_to=arrow_to,
+                                         orientation=orientation)
     except ValueError as e:
         return jsonify({'error': f'Invalid position or move: {e}'}), 400
     return jsonify({'svg_data_uri': svg_data_uri})

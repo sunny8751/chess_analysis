@@ -21,6 +21,7 @@ hand-edited/reordered.
 from __future__ import annotations
 
 import re
+import threading
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -40,6 +41,7 @@ GAMES_PGN = REPO_ROOT / "data" / "games.pgn"
 PLAYER_NAME = "sunny8751"
 
 _raw_cache: Dict[str, Any] = {"mtime": None, "games": None}
+_raw_cache_lock = threading.Lock()
 _config: Optional[Dict[str, Any]] = None
 _game_cache = GameCache(REPO_ROOT / "data" / "games_cache.sqlite3")
 
@@ -57,12 +59,21 @@ def _load_raw() -> List[Tuple[Any, Optional[List[Any]]]]:
     per-game across restarts and only ever does new decode work for games it hasn't
     seen before -- see that module's docstring for why (games trickle in continuously,
     and a whole-file cache means every single new game busts everything).
+
+    Guarded by _raw_cache_lock so a cold cache (e.g. right after a restart) triggers
+    exactly one reload: waitress serves this from several worker threads, and without
+    the lock every thread that sees a stale mtime at the same time would kick off its
+    own full re-parse of every game in the file, all pounding _game_cache's single
+    SQLite connection at once. That's not just wasted work -- with thousands of games,
+    the pile-up was enough to peg every worker thread simultaneously and make the whole
+    app (including golf_analysis, sharing the same process) unresponsive for minutes.
     """
     mtime = GAMES_PGN.stat().st_mtime if GAMES_PGN.exists() else None
-    if _raw_cache["mtime"] != mtime:
-        _raw_cache["games"] = _load_raw_via_cache()
-        _raw_cache["mtime"] = mtime
-    return _raw_cache["games"]
+    with _raw_cache_lock:
+        if _raw_cache["mtime"] != mtime:
+            _raw_cache["games"] = _load_raw_via_cache()
+            _raw_cache["mtime"] = mtime
+        return _raw_cache["games"]
 
 
 def _load_raw_via_cache() -> List[Tuple[Any, Optional[List[Any]]]]:

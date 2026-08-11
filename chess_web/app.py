@@ -125,7 +125,12 @@ def game_detail(game_id):
     h = game.headers
     result = h.get('Result', '*')
     summary = D.build_summary(moves, len(moves), result) if moves else None
-    positions = B.render_ply_positions(game, moves=moves, size=BOARD_SIZE)
+    player_color = D.player_side(h)
+    # Show the tracked player's own pieces at the bottom, like every chess site does --
+    # orientation is a bool (chess.WHITE=True/chess.BLACK=False under the hood), so this
+    # stays plain True/False rather than importing chess here just for the constants.
+    orientation = player_color != 'black'
+    positions = B.render_ply_positions(game, moves=moves, size=BOARD_SIZE, orientation=orientation)
     eval_svg = C.eval_graph(summary.evaluation_data) if summary else None
 
     # Row-per-full-move table: pair MoveData with the ply indices its two
@@ -162,7 +167,6 @@ def game_detail(game_id):
                 'ply': hl.move_number * 2 - (1 if hl.is_white else 0),
             })
 
-    player_color = D.player_side(h)
     player_result = D.player_result(result, player_color)
     termination = D.termination_reason(h)
 

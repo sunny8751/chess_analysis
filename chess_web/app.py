@@ -111,11 +111,33 @@ def index():
     return games_list()
 
 
+GAMES_PAGE_SIZE = 100
+GAMES_PAGE_SIZE_MAX = 200
+
+
 @chess_bp.route('/games')
 def games_list():
-    rows = D.game_list_rows()
+    total_games = len(D.all_games())
+    rows = D.game_list_rows(limit=GAMES_PAGE_SIZE)
     return render_template('chess/games_list.html', active='games', rows=rows,
+                           total_games=total_games, page_size=GAMES_PAGE_SIZE,
                            player_name=D.PLAYER_NAME)
+
+
+@chess_bp.route('/games/rows')
+def games_rows():
+    """Infinite-scroll backend for /games: one page of <tr> rows, newest-games-first,
+    rendered server-side (same partial as the initial page) so there's no separate
+    row-rendering logic duplicated in JS.
+    """
+    offset = request.args.get('offset', 0, type=int)
+    limit = request.args.get('limit', GAMES_PAGE_SIZE, type=int)
+    offset = max(0, offset)
+    limit = max(1, min(limit, GAMES_PAGE_SIZE_MAX))
+
+    rows = D.game_list_rows(limit=limit, offset=offset)
+    html = render_template('chess/_game_rows.html', rows=rows)
+    return jsonify({'html': html, 'count': len(rows)})
 
 
 @chess_bp.route('/games/<int:game_id>')
@@ -126,7 +148,7 @@ def game_detail(game_id):
 
     h = game.headers
     result = h.get('Result', '*')
-    summary = D.build_summary(moves, len(moves), result) if moves else None
+    summary = D.build_summary(moves, len(moves), result, link=h.get('Link')) if moves else None
     player_color = D.player_side(h)
     # Show the tracked player's own pieces at the bottom, like every chess site does --
     # orientation is a bool (chess.WHITE=True/chess.BLACK=False under the hood), so this
@@ -246,7 +268,7 @@ def api_chat():
     if game is None:
         return jsonify({'error': 'game not found'}), 404
 
-    summary = D.build_summary(moves, len(moves), game.headers.get('Result')) if moves else None
+    summary = D.build_summary(moves, len(moves), game.headers.get('Result'), link=game.headers.get('Link')) if moves else None
     system_prompt = ai_chat.build_system_prompt(game, moves, summary, ply)
     reply, error = ai_chat.chat(system_prompt, history, message)
     if error:

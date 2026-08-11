@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from chess_core import cara
+from chess_core.cache import GameCache
 
 cara.ensure_cara_on_path()
 
@@ -40,6 +41,7 @@ PLAYER_NAME = "sunny8751"
 
 _raw_cache: Dict[str, Any] = {"mtime": None, "games": None}
 _config: Optional[Dict[str, Any]] = None
+_game_cache = GameCache(REPO_ROOT / "data" / "games_cache.sqlite3")
 
 
 def _config_cached() -> Dict[str, Any]:
@@ -50,14 +52,56 @@ def _config_cached() -> Dict[str, Any]:
 
 
 def _load_raw() -> List[Tuple[Any, Optional[List[Any]]]]:
-    """(chess.pgn.Game, moves_or_None) pairs, cached until data/games.pgn's mtime changes."""
-    from chess_core import store
-
+    """(chess.pgn.Game, moves_or_None) pairs, cached in-process until data/games.pgn's
+    mtime changes. Backed by _game_cache (chess_core.cache.GameCache), which persists
+    per-game across restarts and only ever does new decode work for games it hasn't
+    seen before -- see that module's docstring for why (games trickle in continuously,
+    and a whole-file cache means every single new game busts everything).
+    """
     mtime = GAMES_PGN.stat().st_mtime if GAMES_PGN.exists() else None
     if _raw_cache["mtime"] != mtime:
-        _raw_cache["games"] = store.load_games(GAMES_PGN)
+        _raw_cache["games"] = _load_raw_via_cache()
         _raw_cache["mtime"] = mtime
     return _raw_cache["games"]
+
+
+def _load_raw_via_cache() -> List[Tuple[Any, Optional[List[Any]]]]:
+    import chess.pgn
+
+    from chess_core import store
+
+    if not GAMES_PGN.exists():
+        return []
+
+    known = _game_cache.known_links()
+    results: List[Tuple[Any, Optional[List[Any]]]] = []
+
+    with GAMES_PGN.open("r", encoding="utf-8") as f:
+        while True:
+            pos = f.tell()
+            headers = chess.pgn.read_headers(f)
+            if headers is None:
+                break
+            link = headers.get("Link")
+
+            cached = _game_cache.get(link) if link and link in known else None
+            if cached is not None:
+                results.append(cached)
+                continue
+
+            # Not cached (or no Link to key on) -- headers-only was cheap to peek at,
+            # but we need the full game (movetext + decoded analysis) now, so rewind
+            # and do the real parse.
+            f.seek(pos)
+            game, moves = store.load_one_game(f)
+            if game is None:
+                break
+            if link:
+                date = headers.get("Date") or headers.get("UTCDate") or ""
+                _game_cache.put(link, date, game, moves)
+            results.append((game, moves))
+
+    return results
 
 
 def all_games() -> List[Tuple[int, Any, Optional[List[Any]]]]:
@@ -73,8 +117,24 @@ def get_game(game_id: int) -> Tuple[Optional[Any], Optional[List[Any]]]:
     return raw[game_id]
 
 
-def build_summary(moves: List[Any], total_moves: int, game_result: Optional[str]) -> GameSummary:
-    return GameSummaryService(_config_cached()).calculate_summary(moves, total_moves, game_result)
+def build_summary(
+    moves: List[Any], total_moves: int, game_result: Optional[str], link: Optional[str] = None
+) -> GameSummary:
+    """GameSummaryService.calculate_summary(), cached in _game_cache by `link` (a game's
+    unique [Link] header) when given -- computing this is the single most expensive
+    per-game operation in this app, and unlike the moves/analysis data it derives from,
+    it never changes for a game once computed. Callers that don't have a stable link
+    (there are none left in this codebase, but the parameter is optional for safety)
+    just recompute every time, same as before this cache existed.
+    """
+    if link:
+        cached = _game_cache.get_summary(link)
+        if cached is not None:
+            return cached
+    summary = GameSummaryService(_config_cached()).calculate_summary(moves, total_moves, game_result)
+    if link:
+        _game_cache.put_summary(link, summary)
+    return summary
 
 
 def _opening_for(moves: Optional[List[Any]]) -> Tuple[Optional[str], Optional[str]]:
@@ -127,10 +187,45 @@ def termination_reason(headers: Mapping[str, str]) -> Optional[str]:
     return reason[:1].upper() + reason[1:] if reason else text
 
 
-def game_list_rows() -> List[Dict[str, Any]]:
-    """One row per game in data/games.pgn, newest first, for the /games list page."""
+# Keyed on (mtime, limit, offset) -> rows; cleared wholesale whenever games.pgn's
+# mtime changes (a new page combo is a cheap recompute -- see build_summary's own
+# _game_cache for what actually makes that recompute fast: per-game GameSummary
+# caching means only genuinely new games in that page's slice cost anything).
+_rows_cache: Dict[Tuple[Any, Optional[int], int], List[Dict[str, Any]]] = {}
+_rows_cache_mtime: Optional[float] = None
+
+
+def game_list_rows(limit: Optional[int] = None, offset: int = 0) -> List[Dict[str, Any]]:
+    """One page of rows from data/games.pgn, newest first, for the /games list (and
+    its infinite-scroll API). `offset`/`limit` page through the full history newest-
+    first; pass no `limit` for everything. Cached per (mtime, limit, offset).
+    """
+    global _rows_cache_mtime
+    mtime = GAMES_PGN.stat().st_mtime if GAMES_PGN.exists() else None
+    if mtime != _rows_cache_mtime:
+        _rows_cache.clear()
+        _rows_cache_mtime = mtime
+
+    key = (mtime, limit, offset)
+    if key not in _rows_cache:
+        _rows_cache[key] = _compute_game_list_rows(limit, offset)
+    return _rows_cache[key]
+
+
+def _compute_game_list_rows(limit: Optional[int], offset: int) -> List[Dict[str, Any]]:
+    """Building a row means computing a full GameSummary, which stops being "cheap
+    across every game" once the history is thousands of games long -- so only the
+    games actually in this page's [offset : offset+limit] slice get summarized.
+    Sorting by date to find that slice is cheap (headers already in memory via
+    all_games()); it's the summary that's expensive, not the sort.
+    """
+    games = sorted(
+        all_games(), key=lambda t: t[1].headers.get("Date") or t[1].headers.get("UTCDate") or "", reverse=True
+    )
+    games = games[offset : offset + limit] if limit is not None else games[offset:]
+
     rows: List[Dict[str, Any]] = []
-    for game_id, game, moves in all_games():
+    for game_id, game, moves in games:
         h = game.headers
         result = h.get("Result", "*")
         white = h.get("White", "?")
@@ -150,7 +245,7 @@ def game_list_rows() -> List[Dict[str, Any]]:
 
         if moves:
             eco, name = _opening_for(moves)
-            summary = build_summary(moves, len(moves), result)
+            summary = build_summary(moves, len(moves), result, link=h.get("Link"))
             row["white_accuracy"] = summary.white_stats.accuracy
             row["black_accuracy"] = summary.black_stats.accuracy
         else:
@@ -200,7 +295,7 @@ def opening_mistakes(eco: str, name: str, player_name: str = PLAYER_NAME) -> Lis
         if (g_eco or "Unknown", g_name or "Unknown opening") != (eco, name):
             continue
 
-        summary = build_summary(moves, len(moves), result)
+        summary = build_summary(moves, len(moves), result, link=h.get("Link"))
         opening_end = summary.opening_end
         opponent = black if is_white else white
         date = h.get("Date") or h.get("UTCDate") or ""
@@ -265,18 +360,25 @@ def game_mistakes(game_id: int, player_name: str = PLAYER_NAME) -> List[Dict[str
     return out
 
 
+_stats_cache: Dict[str, Any] = {"key": None, "stats": None}
+
+
 def aggregate_stats(player_name: str = PLAYER_NAME) -> Dict[str, Any]:
     """Aggregate PlayerStatistics/PhaseStatistics across every analyzed game featuring
-    `player_name`, for the /stats page.
-
-    Deliberately NOT calling CARA's own `PlayerStatsService.aggregate_player_statistics()`:
-    that method farms games out to a `ProcessPoolExecutor` and expects a `GameController`
-    / `DatabaseModel` (CARA's in-app SQLite-ish game database abstraction) that this
-    flat-PGN, no-desktop-app project doesn't have. Building the aggregate directly from
-    `GameSummaryService.calculate_summary()` per game (same primitive
-    `_process_game_for_stats()` uses internally) is simpler and plenty fast for a personal
-    dataset of a few dozen games -- see the top-level report for the full rationale.
+    `player_name`, for the /stats page. Cached until data/games.pgn's mtime changes,
+    same pattern as _load_raw() -- recomputing a GameSummary for the full history on
+    every request stopped being "plenty fast" once that history grew past a few
+    hundred games (see the docstring this replaced for the original, now-stale claim).
     """
+    mtime = GAMES_PGN.stat().st_mtime if GAMES_PGN.exists() else None
+    cache_key = (mtime, player_name)
+    if _stats_cache["key"] != cache_key:
+        _stats_cache["stats"] = _compute_aggregate_stats(player_name)
+        _stats_cache["key"] = cache_key
+    return _stats_cache["stats"]
+
+
+def _compute_aggregate_stats(player_name: str) -> Dict[str, Any]:
     per_game: List[Dict[str, Any]] = []
     for game_id, game, moves in all_games():
         if not moves:
@@ -287,7 +389,7 @@ def aggregate_stats(player_name: str = PLAYER_NAME) -> Dict[str, Any]:
             continue
         is_white = white == player_name
 
-        summary = build_summary(moves, len(moves), result)
+        summary = build_summary(moves, len(moves), result, link=h.get("Link"))
         stats = summary.white_stats if is_white else summary.black_stats
         phase = {
             "opening": summary.white_opening if is_white else summary.black_opening,

@@ -127,6 +127,7 @@
     box-shadow: 0 8px 24px rgba(0,0,0,0.16); z-index: 20; }
   .hub-switch-menu a { padding: 8px 10px; border-radius: 7px; color: var(--text-primary); text-decoration: none; font-size: 13.5px; font-weight: 500; }
   .hub-switch-menu a:hover { background: var(--page); } .hub-switch-menu a.active { background: var(--page); font-weight: 600; }
+  .hub-switch-icon { display: inline-block; width: 18px; text-align: center; margin-right: 4px; }
 
   /* chess_web-specific */
   .board-panel { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
@@ -248,7 +249,7 @@
     <summary aria-label="Menu"><span class="bar"></span><span class="bar"></span><span class="bar"></span></summary>
     <div class="hub-switch-menu">
       <a href="{{ hub.home_url }}">&#8962; {{ hub.hub_name or 'Home' }}</a>
-      {% for p in hub.projects %}<a href="{{ p.url }}" class="{{ 'active' if p.active else '' }}">{{ p.name }}</a>{% endfor %}
+      {% for p in hub.projects %}<a href="{{ p.url }}" class="{{ 'active' if p.active else '' }}"><span class="hub-switch-icon">{{ p.icon }}</span>{{ p.name }}</a>{% endfor %}
     </div>
   </details>
   {% endif %}

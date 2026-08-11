@@ -12,17 +12,15 @@ for the actual natural-language writeup -- no new Claude-calling code here.
 
 from __future__ import annotations
 
-import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 import chess
 
-from chess_core import cara
 from chess_core.analyze import extract_moves
-from chess_core.engine import Engine
 
 from chess_web import ai_chat
 from chess_web import data as D
+from chess_web import engine_pool
 
 _BEST_ASSESSMENTS = ("Best Move", "Book Move")
 _DEPTH = 15
@@ -30,22 +28,11 @@ _MOVETIME = 600
 _PV_LIMIT = 8
 _TIMEOUT_S = 15.0
 
-_engine: Optional[Engine] = None
-_engine_lock = threading.Lock()
-
 # Keyed by (games.pgn mtime, game_id, ply). _prompt_cache holds the assembled system
 # prompt (grounded in that ply's engine PVs) so a follow-up chat about an explanation
 # doesn't have to re-run Stockfish; _explanation_cache holds the initial writeup.
 _prompt_cache: dict = {}
 _explanation_cache: dict = {}
-
-
-def _get_engine() -> Engine:
-    global _engine
-    if _engine is None:
-        _engine = Engine(cara.stockfish_default_path(), threads=2, multipv=1, identifier="explain")
-        _engine.start()
-    return _engine
 
 
 def _pv_to_san(fen: str, pv_uci_moves: List[str], max_plies: int) -> List[str]:
@@ -127,8 +114,8 @@ def _build_system_prompt(game_id: int, game: Any, moves: Optional[List[Any]], pl
     is_best = assess in _BEST_ASSESSMENTS
 
     try:
-        with _engine_lock:
-            engine = _get_engine()
+        with engine_pool._engine_lock:
+            engine = engine_pool.get_engine()
             before_result = engine.analyze(
                 move_info.fen_before, depth=_DEPTH, movetime=_MOVETIME,
                 timeout_s=_TIMEOUT_S, pv_limit=_PV_LIMIT,

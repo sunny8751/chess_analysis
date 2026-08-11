@@ -24,12 +24,17 @@
       <img id="anim-piece-1" class="anim-piece" alt="">
       <img id="anim-piece-2" class="anim-piece" alt="">
       <div id="board-move-icon" class="board-move-icon" style="display:none"></div>
+      <div id="board-hitgrid" class="board-hitgrid"></div>
+      <div id="promo-picker" class="promo-picker" style="display:none"></div>
     </div>
     <div class="board-controls">
       <button id="btn-first" type="button" title="Start">&laquo;</button>
       <button id="btn-prev" type="button" title="Previous">&lsaquo; Prev</button>
       <button id="btn-next" type="button" title="Next">Next &rsaquo;</button>
       <button id="btn-last" type="button" title="End">&raquo;</button>
+      <button id="btn-sandbox-toggle" type="button" class="sandbox-toggle" aria-label="Try another move" title="Try another move&#10;Undo the current move and try something else instead">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
+      </button>
     </div>
     {% if summary.highlights %}
     <div class="board-controls" id="highlight-controls">
@@ -106,6 +111,7 @@
   </div>
 </div>
 
+<script src="{{ url_for('.static', filename='js/chess.min.js') }}"></script>
 <script id="highlights-data" type="application/json">{{ highlight_rows|tojson }}</script>
 <script id="positions-data" type="application/json">{{ positions|tojson }}</script>
 <script id="mistake-steps-data" type="application/json">{{ mistake_steps|tojson }}</script>
@@ -294,8 +300,8 @@
 
   function goFirst() { setPly(0); }
   function goLast() { setPly(positions.length - 1); }
-  function goPrev() { setPly(ply - 1); }
-  function goNext() { setPly(ply + 1); }
+  function goPrev() { if (sandboxActive) sandboxUndo(); else setPly(ply - 1); }
+  function goNext() { if (sandboxActive) sandboxRedoMove(); else setPly(ply + 1); }
 
   function addExplainChatMsg(role, text) {
     var div = document.createElement('div');
@@ -453,7 +459,7 @@
   }
 
   window.setPly = function (n) {
-    if (animating) return;
+    if (animating || sandboxActive) return;
     var target = Math.max(0, Math.min(positions.length - 1, n));
     if (target === ply) return;
     if (Math.abs(target - ply) === 1) {
@@ -465,6 +471,8 @@
   };
 
   btnFirst.addEventListener('click', goFirst);
+  // In sandbox mode Prev/Next double as undo/redo for hypothetical moves
+  // instead of navigating the real game (see the sandbox block below).
   btnPrev.addEventListener('click', goPrev);
   btnNext.addEventListener('click', goNext);
   btnLast.addEventListener('click', goLast);
@@ -477,6 +485,11 @@
     btnLessonNext.addEventListener('click', goNextLesson);
   }
   document.addEventListener('keydown', function (e) {
+    if (sandboxActive) {
+      if (e.key === 'ArrowLeft') sandboxUndo();
+      if (e.key === 'ArrowRight') sandboxRedoMove();
+      return;
+    }
     if (e.key === 'ArrowLeft') goPrev();
     if (e.key === 'ArrowRight') goNext();
   });
@@ -564,6 +577,513 @@
       explainChatInFlight = false;
       explainChatSend.disabled = false;
     });
+  });
+
+  // ---- "Try moves" sandbox: play hypothetical moves from the current
+  // position while the actual replay data (positions/highlights/explain
+  // panel) stays untouched. chess.js (vendored, window.Chess) owns legality
+  // and SAN client-side; the board image and move-quality grade each come
+  // from their own backend call so the board updates the instant a move is
+  // made without waiting on Stockfish (see chess_web/sandbox.py). No panel
+  // UI -- the board itself carries all the feedback: a blue frame marks
+  // sandbox mode, and the same top-right badge used for real game moves
+  // grades each hypothetical one (with a green arrow to the engine's
+  // alternative when it wasn't best), via #api_sandbox_assess.
+  //
+  // Prev/Next double as undo/redo while in sandbox mode: `sandboxMoves` is
+  // the played stack, `sandboxRedo` holds moves popped off it by Prev so
+  // Next can replay them -- but only until a *new* move is played, which
+  // drops the redo stack (a fresh line invalidates whatever was undone).
+  var sandboxActive = false;
+  var sandboxAnchorPly = 0;
+  var sandboxChess = null;
+  var sandboxMoves = [];
+  var sandboxRedo = [];
+  var sandboxSelected = null;
+  var sandboxLegalDests = [];
+  var sandboxRenderToken = 0;
+  // True from the moment a move is played until its grade (and arrow) comes
+  // back. Moving again while true would race the still-in-flight request:
+  // Stockfish only grades one move at a time (chess_web/engine_pool's single
+  // shared engine), so a second move's request just queues up behind the
+  // first -- and by the time the first one *does* resolve, this move is no
+  // longer on top of `sandboxMoves`, so its arrow gets silently dropped
+  // instead of shown. Blocking input here instead means every move's grade
+  // is guaranteed to be seen before you play the next one.
+  var sandboxAssessing = false;
+  // {san, from, to} for the anchor position (before any sandbox move has
+  // been played), fetched once on entry -- see requestAnchorSuggestion.
+  var sandboxAnchorSuggestion = null;
+
+  var hitgrid = document.getElementById('board-hitgrid');
+  var promoPicker = document.getElementById('promo-picker');
+  var sandboxToggleBtn = document.getElementById('btn-sandbox-toggle');
+
+  // a8..h1 in row-major order, matching board.py's White-at-bottom layout
+  // (this app never flips the board), so CSS grid flow lines cells up with
+  // the underlying board image without any extra bookkeeping.
+  var SQUARE_NAMES = [];
+  (function () {
+    var files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    for (var r = 8; r >= 1; r--) {
+      for (var f = 0; f < 8; f++) SQUARE_NAMES.push(files[f] + r);
+    }
+  })();
+  SQUARE_NAMES.forEach(function (sq) {
+    var d = document.createElement('div');
+    d.className = 'hit-sq';
+    d.dataset.square = sq;
+    d.addEventListener('pointerdown', function (e) { onSquarePointerDown(sq, e); });
+    hitgrid.appendChild(d);
+  });
+
+  function squareCenterPct(sq) {
+    var file = sq.charCodeAt(0) - 97;
+    var rank = parseInt(sq[1], 10) - 1;
+    var MARGIN = 15.0, SQUARE = 45.0, FULL = 2 * MARGIN + 8 * SQUARE;
+    return {
+      x: 100 * (MARGIN + (file + 0.5) * SQUARE) / FULL,
+      y: 100 * (MARGIN + (7.5 - rank) * SQUARE) / FULL,
+    };
+  }
+
+  // Mirrors board.py's _square_corner_pct: near the top-right of the square
+  // (not dead center) so the badge doesn't sit on top of the piece glyph.
+  function squareCornerPct(sq) {
+    var file = sq.charCodeAt(0) - 97;
+    var rank = parseInt(sq[1], 10) - 1;
+    var MARGIN = 15.0, SQUARE = 45.0, FULL = 2 * MARGIN + 8 * SQUARE;
+    return {
+      x: 100 * (MARGIN + (file + 0.80) * SQUARE) / FULL,
+      y: 100 * (MARGIN + (7 - rank + 0.20) * SQUARE) / FULL,
+    };
+  }
+
+  // ply 0 = start, White to move; even ply -> White to move next.
+  function sandboxWhiteToMoveAt(ply) { return ply % 2 === 0; }
+
+  // Move-number/dot label ("5. " or "5... ") for the move landing on `ply`,
+  // matching how positions[] itself is numbered.
+  function sandboxPlyLabel(ply) {
+    var moveNumber = Math.floor((ply + 1) / 2);
+    return (ply % 2 === 1) ? (moveNumber + '. ') : (moveNumber + '... ');
+  }
+
+  function hitCellFor(sq) {
+    return hitgrid.querySelector('.hit-sq[data-square="' + sq + '"]');
+  }
+
+  function clearHitHighlights() {
+    var cells = hitgrid.children;
+    for (var i = 0; i < cells.length; i++) cells[i].classList.remove('selected', 'legal-dest', 'legal-capture');
+  }
+
+  var PROMO_GLYPH = {q: '♕', r: '♖', b: '♗', n: '♘'};
+  function showPromoPicker(fromSq, toSq) {
+    var pos = squareCenterPct(toSq);
+    promoPicker.innerHTML = '';
+    ['q', 'r', 'b', 'n'].forEach(function (p) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = PROMO_GLYPH[p];
+      btn.addEventListener('click', function () {
+        hidePromoPicker();
+        makeSandboxMove(fromSq, toSq, p);
+      });
+      promoPicker.appendChild(btn);
+    });
+    promoPicker.style.left = pos.x + '%';
+    promoPicker.style.top = pos.y + '%';
+    promoPicker.style.display = 'flex';
+  }
+  function hidePromoPicker() {
+    promoPicker.style.display = 'none';
+    promoPicker.innerHTML = '';
+  }
+
+  function gameOverText() {
+    if (sandboxChess.isCheckmate()) {
+      return 'Checkmate — ' + (sandboxChess.turn() === 'w' ? 'Black' : 'White') + ' wins.';
+    }
+    if (sandboxChess.isStalemate()) return 'Stalemate — draw.';
+    if (sandboxChess.isThreefoldRepetition()) return 'Draw by repetition.';
+    if (sandboxChess.isInsufficientMaterial()) return 'Draw — insufficient material.';
+    if (sandboxChess.isDraw()) return 'Draw (50-move rule).';
+    return 'Game over.';
+  }
+
+  // Caption under the board controls doubles as the sandbox's status line:
+  // the running SAN of the line being tried, or the game-over result.
+  function updateSandboxCaption() {
+    if (sandboxChess.isGameOver()) {
+      caption.textContent = gameOverText();
+      return;
+    }
+    var k = sandboxMoves.length;
+    if (k === 0) {
+      var who = sandboxWhiteToMoveAt(sandboxAnchorPly) ? 'White' : 'Black';
+      caption.textContent = sandboxAssessing ? ('Thinking for ' + who + '…') : ('Try a move for ' + who + '.');
+      return;
+    }
+    var top = sandboxMoves[k - 1];
+    var text = sandboxPlyLabel(sandboxAnchorPly + k) + top.san;
+    if (sandboxAssessing) text += ' — grading…';
+    caption.textContent = text;
+  }
+
+  // The hint-arrow squares for whoever's turn it currently is: the move on
+  // top of `sandboxMoves` already carries its own next-move suggestion
+  // (computed for free alongside its grade, see requestAssessment), or --
+  // back at the anchor with no sandbox moves played yet -- the suggestion
+  // fetched once on entry (see requestAnchorSuggestion).
+  function currentArrowSquares() {
+    var top = sandboxMoves[sandboxMoves.length - 1];
+    if (top) return {from: top.nextBestFrom, to: top.nextBestTo};
+    return sandboxAnchorSuggestion || {from: null, to: null};
+  }
+
+  function updateSandboxNavButtons() {
+    btnPrev.disabled = sandboxMoves.length === 0;
+    btnNext.disabled = sandboxRedo.length === 0;
+  }
+
+  // Shows the top-right quality badge for whatever move is currently on top
+  // of `sandboxMoves` -- reads live off that stack rather than off whichever
+  // move triggered the last fetch, so it stays correct even if the user has
+  // since undone/redone past a request that was still in flight.
+  //
+  function refreshBadgeDisplay() {
+    var top = sandboxMoves[sandboxMoves.length - 1];
+    if (!top || !top.badge) {
+      boardIcon.style.display = 'none';
+      return;
+    }
+    boardIcon.textContent = top.badge.icon;
+    boardIcon.className = 'board-move-icon ' + top.badge.cls;
+    var title = top.assessment;
+    if (top.bestSan && top.assessment !== 'Best Move') title += ' — engine prefers ' + top.bestSan;
+    if (top.evalStr) title += ' (' + top.evalStr + ')';
+    boardIcon.title = title;
+    boardIcon.style.left = top.iconXPct + '%';
+    boardIcon.style.top = top.iconYPct + '%';
+    boardIcon.style.display = 'flex';
+  }
+
+  function requestAssessment(entry) {
+    fetch('{{ url_for(".api_sandbox_assess") }}', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({fen: entry.fenBefore, from: entry.from, to: entry.to, promotion: entry.promotion || null})
+    }).then(function (resp) {
+      return resp.json().then(function (data) { return {ok: resp.ok, data: data}; });
+    }).then(function (r) {
+      if (!sandboxActive || !r.ok || r.data.error) return;
+      entry.badge = r.data.badge;
+      entry.assessment = r.data.assessment;
+      entry.evalStr = r.data.eval_str;
+      entry.bestSan = r.data.best_san;
+      entry.nextBestSan = r.data.next_best_san;
+      entry.nextBestFrom = r.data.next_best_from;
+      entry.nextBestTo = r.data.next_best_to;
+      refreshBadgeDisplay();
+      // The hint arrow for whoever moves next comes free out of this same
+      // response (after_result was already an analysis of the resulting
+      // position) -- bake it into a fresh board render now that it's known.
+      // Skipped if the user has since undone past this move (sandboxUndo
+      // releases sandboxAssessing early precisely so they don't have to wait
+      // for this to do that).
+      if (sandboxMoves[sandboxMoves.length - 1] === entry) {
+        renderSandboxBoard(sandboxChess.fen(), entry.from, entry.to, entry.nextBestFrom, entry.nextBestTo);
+      }
+    }).catch(function () {}).finally(function () {
+      sandboxAssessing = false;
+      updateSandboxCaption();
+    });
+  }
+
+  // Seeds the hint arrow for the anchor position itself, before any
+  // hypothetical move has been played -- makeSandboxMove's own grading calls
+  // cover every position after that (see requestAssessment above).
+  function requestAnchorSuggestion(fen) {
+    sandboxAssessing = true;
+    updateSandboxCaption();
+    fetch('{{ url_for(".api_sandbox_suggest") }}', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({fen: fen})
+    }).then(function (resp) {
+      return resp.json().then(function (data) { return {ok: resp.ok, data: data}; });
+    }).then(function (r) {
+      if (!sandboxActive || !r.ok || r.data.error) return;
+      sandboxAnchorSuggestion = {san: r.data.best_san, from: r.data.best_from, to: r.data.best_to};
+      if (!sandboxMoves.length) {
+        renderSandboxBoard(sandboxChess.fen(), null, null, sandboxAnchorSuggestion.from, sandboxAnchorSuggestion.to);
+      }
+    }).catch(function () {}).finally(function () {
+      sandboxAssessing = false;
+      updateSandboxCaption();
+    });
+  }
+
+  function renderSandboxBoard(fen, fromSq, toSq, arrowFrom, arrowTo) {
+    var myToken = ++sandboxRenderToken;
+    fetch('{{ url_for(".api_sandbox_render") }}', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        fen: fen, from: fromSq || null, to: toSq || null,
+        arrow_from: arrowFrom || null, arrow_to: arrowTo || null,
+      })
+    }).then(function (resp) { return resp.json(); }).then(function (data) {
+      if (myToken !== sandboxRenderToken) return;
+      if (data.svg_data_uri) img.src = data.svg_data_uri;
+    }).catch(function () {});
+  }
+
+  function afterSandboxPositionChanged(fen, fromSq, toSq) {
+    // A position being revisited (undo/redo) already carries its own cached
+    // hint arrow -- render it right away instead of waiting on a fetch.
+    var arrow = currentArrowSquares();
+    renderSandboxBoard(fen, fromSq, toSq, arrow.from, arrow.to);
+    refreshBadgeDisplay();
+    updateSandboxCaption();
+    updateSandboxNavButtons();
+  }
+
+  function makeSandboxMove(fromSq, toSq, promotion) {
+    var fenBefore = sandboxChess.fen();
+    var moveArg = {from: fromSq, to: toSq, promotion: promotion};
+    var result;
+    try {
+      result = sandboxChess.move(moveArg);
+    } catch (e) {
+      return;
+    }
+    sandboxSelected = null;
+    sandboxLegalDests = [];
+    clearHitHighlights();
+    var corner = squareCornerPct(result.to);
+    var entry = {
+      san: result.san, from: result.from, to: result.to, promotion: promotion,
+      fenBefore: fenBefore, iconXPct: corner.x, iconYPct: corner.y,
+      badge: null, assessment: null, evalStr: null, bestSan: null,
+      nextBestSan: null, nextBestFrom: null, nextBestTo: null,
+    };
+    sandboxMoves.push(entry);
+    sandboxRedo = [];  // a fresh move invalidates whatever Prev had undone
+    sandboxAssessing = true;
+    afterSandboxPositionChanged(sandboxChess.fen(), fromSq, toSq);
+    requestAssessment(entry);
+  }
+
+  function sandboxUndo() {
+    if (!sandboxActive || !sandboxMoves.length) return;
+    sandboxAssessing = false;  // abandon any grade still in flight for the move being undone
+    sandboxRedo.push(sandboxMoves.pop());
+    rebuildSandboxFromMoves();
+  }
+
+  function sandboxRedoMove() {
+    if (!sandboxActive || !sandboxRedo.length) return;
+    sandboxMoves.push(sandboxRedo.pop());
+    rebuildSandboxFromMoves();
+  }
+
+  // Click-to-move and drag-and-drop share this state machine: a pointerdown
+  // both (re)selects the piece under it (so a plain tap-tap still works
+  // exactly like before) and arms a potential drag; pointerup decides
+  // whether it was a drag (moved past DRAG_THRESHOLD -> drop on the square
+  // under the pointer) or a stationary click (toggle-deselect if it was
+  // already selected). The board image itself never moves during a drag --
+  // only a small floating glyph follows the pointer -- since it's a static
+  // server-rendered picture, not individual draggable piece elements.
+  var dragState = null;
+  var DRAG_THRESHOLD = 6;
+  var PIECE_GLYPH = {
+    wp: '♙', wn: '♘', wb: '♗', wr: '♖', wq: '♕', wk: '♔',
+    bp: '♟', bn: '♞', bb: '♝', br: '♜', bq: '♛', bk: '♚',
+  };
+
+  function isLegalDest(sq) {
+    return sandboxLegalDests.some(function (m) { return m.to === sq; });
+  }
+
+  function selectSquare(sq) {
+    sandboxSelected = sq;
+    sandboxLegalDests = sandboxChess.moves({square: sq, verbose: true});
+    clearHitHighlights();
+    hitCellFor(sq).classList.add('selected');
+    var seen = {};
+    sandboxLegalDests.forEach(function (m) {
+      if (seen[m.to]) return;
+      seen[m.to] = true;
+      var isCapture = m.flags.indexOf('c') !== -1 || m.flags.indexOf('e') !== -1;
+      hitCellFor(m.to).classList.add(isCapture ? 'legal-capture' : 'legal-dest');
+    });
+  }
+
+  function deselectAll() {
+    sandboxSelected = null;
+    sandboxLegalDests = [];
+    clearHitHighlights();
+  }
+
+  function completeMoveOrPromo(fromSq, toSq) {
+    var dest = sandboxLegalDests.filter(function (m) { return m.to === toSq; });
+    if (!dest.length) return;
+    if (dest.length > 1) {
+      showPromoPicker(fromSq, toSq);
+    } else {
+      makeSandboxMove(fromSq, toSq, undefined);
+    }
+  }
+
+  function squareAtPoint(x, y) {
+    var el = document.elementFromPoint(x, y);
+    var cell = el && el.closest ? el.closest('.hit-sq') : null;
+    return cell ? cell.dataset.square : null;
+  }
+
+  function onDragMove(e) {
+    if (!dragState) return;
+    var dx = e.clientX - dragState.startX, dy = e.clientY - dragState.startY;
+    if (!dragState.moved && (Math.abs(dx) > DRAG_THRESHOLD || Math.abs(dy) > DRAG_THRESHOLD)) {
+      dragState.moved = true;
+      var piece = sandboxChess.get(dragState.fromSq);
+      var ghost = document.createElement('div');
+      ghost.className = 'drag-ghost';
+      ghost.style.fontSize = Math.round(dragState.squarePx * 0.72) + 'px';
+      ghost.textContent = piece ? (PIECE_GLYPH[piece.color + piece.type] || '') : '';
+      document.body.appendChild(ghost);
+      dragState.ghost = ghost;
+    }
+    if (dragState.ghost) {
+      dragState.ghost.style.left = e.clientX + 'px';
+      dragState.ghost.style.top = e.clientY + 'px';
+    }
+  }
+
+  function onDragEnd(e) {
+    if (!dragState) return;
+    document.removeEventListener('pointermove', onDragMove);
+    document.removeEventListener('pointerup', onDragEnd);
+    var ds = dragState;
+    dragState = null;
+    if (ds.ghost) ds.ghost.remove();
+
+    var dropSq = squareAtPoint(e.clientX, e.clientY);
+    if (ds.moved) {
+      if (dropSq && dropSq !== ds.fromSq && isLegalDest(dropSq)) {
+        completeMoveOrPromo(ds.fromSq, dropSq);
+      }
+    } else if (dropSq === ds.fromSq && ds.wasSelectedBefore) {
+      deselectAll();
+    }
+  }
+
+  function onSquarePointerDown(sq, e) {
+    if (!sandboxActive || sandboxChess.isGameOver() || dragState || sandboxAssessing) return;
+    var wasSelected = (sandboxSelected === sq);
+
+    if (sandboxSelected && !wasSelected && isLegalDest(sq)) {
+      completeMoveOrPromo(sandboxSelected, sq);
+      return;
+    }
+
+    var piece = sandboxChess.get(sq);
+    var turnColor = sandboxChess.turn();
+    if (piece && piece.color === turnColor) {
+      selectSquare(sq);
+      beginDragTracking(sq, e, wasSelected);
+    } else if (sandboxSelected) {
+      deselectAll();
+    }
+  }
+
+  function beginDragTracking(sq, downEvent, wasSelected) {
+    dragState = {
+      fromSq: sq,
+      wasSelectedBefore: wasSelected,
+      moved: false,
+      startX: downEvent.clientX,
+      startY: downEvent.clientY,
+      squarePx: frame.getBoundingClientRect().width / 8,
+      ghost: null,
+    };
+    document.addEventListener('pointermove', onDragMove);
+    document.addEventListener('pointerup', onDragEnd);
+  }
+
+  function rebuildSandboxFromMoves() {
+    sandboxChess = new Chess(positions[sandboxAnchorPly].fen);
+    sandboxMoves.forEach(function (m) {
+      sandboxChess.move({from: m.from, to: m.to, promotion: m.promotion});
+    });
+    sandboxSelected = null;
+    sandboxLegalDests = [];
+    clearHitHighlights();
+    var last = sandboxMoves[sandboxMoves.length - 1];
+    afterSandboxPositionChanged(sandboxChess.fen(), last ? last.from : null, last ? last.to : null);
+  }
+
+  function enterSandbox() {
+    if (sandboxActive || animating) return;
+    sandboxActive = true;
+    // Undo the move currently on the board (if any) so the sandbox starts
+    // from the position where that move was about to be chosen -- "try
+    // another move" instead of the one actually played.
+    sandboxAnchorPly = ply > 0 ? ply - 1 : 0;
+    sandboxMoves = [];
+    sandboxRedo = [];
+    sandboxSelected = null;
+    sandboxLegalDests = [];
+    sandboxAssessing = false;
+    sandboxAnchorSuggestion = null;
+    sandboxChess = new Chess(positions[sandboxAnchorPly].fen);
+    img.src = positions[sandboxAnchorPly].svg_data_uri;
+    boardIcon.style.display = 'none';
+    frame.classList.add('sandbox-active');
+    sandboxToggleBtn.classList.add('active');
+    sandboxToggleBtn.title = 'Exit try moves';
+    sandboxToggleBtn.setAttribute('aria-label', 'Exit try moves');
+    hitgrid.classList.add('active');
+    btnFirst.disabled = btnLast.disabled = true;
+    updateSandboxNavButtons();
+    var rows = document.querySelectorAll('tr.ply-row');
+    for (var i = 0; i < rows.length; i++) { rows[i].style.pointerEvents = 'none'; rows[i].style.opacity = '0.5'; }
+    updateSandboxCaption();
+    requestAnchorSuggestion(sandboxChess.fen());
+  }
+
+  function exitSandbox() {
+    if (!sandboxActive) return;
+    if (dragState) {
+      document.removeEventListener('pointermove', onDragMove);
+      document.removeEventListener('pointerup', onDragEnd);
+      if (dragState.ghost) dragState.ghost.remove();
+      dragState = null;
+    }
+    sandboxActive = false;
+    sandboxChess = null;
+    sandboxMoves = [];
+    sandboxRedo = [];
+    sandboxSelected = null;
+    sandboxAssessing = false;
+    sandboxAnchorSuggestion = null;
+    clearHitHighlights();
+    hitgrid.classList.remove('active');
+    hidePromoPicker();
+    frame.classList.remove('sandbox-active');
+    sandboxToggleBtn.classList.remove('active');
+    sandboxToggleBtn.title = 'Try another move\nUndo the current move and try something else instead';
+    sandboxToggleBtn.setAttribute('aria-label', 'Try another move');
+    var rows = document.querySelectorAll('tr.ply-row');
+    for (var i = 0; i < rows.length; i++) { rows[i].style.pointerEvents = ''; rows[i].style.opacity = ''; }
+    applyState(positions[ply]);
+  }
+
+  sandboxToggleBtn.addEventListener('click', function () {
+    if (sandboxActive) exitSandbox(); else enterSandbox();
   });
 
   applyState(positions[0]);

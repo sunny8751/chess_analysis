@@ -19,8 +19,10 @@ from chess_web import data as D
 from chess_web import explain as E
 from chess_web import game_review as GR
 from chess_web import opening_review as OR
+from chess_web import sandbox as S
 
-chess_bp = Blueprint('chess', __name__, template_folder='templates')
+chess_bp = Blueprint('chess', __name__, template_folder='templates',
+                     static_folder='static', static_url_path='/chess-static')
 
 BOARD_SIZE = 400
 
@@ -328,6 +330,61 @@ def api_game_review():
     if error:
         return jsonify({'error': error}), 503
     return jsonify({'explanations': explanations})
+
+
+@chess_bp.route('/api/sandbox/render', methods=['POST'])
+def api_sandbox_render():
+    payload = request.get_json(force=True, silent=True) or {}
+    fen = (payload.get('fen') or '').strip()
+    from_uci = payload.get('from')
+    to_uci = payload.get('to')
+    arrow_from = payload.get('arrow_from')
+    arrow_to = payload.get('arrow_to')
+
+    if not fen:
+        return jsonify({'error': 'fen is required'}), 400
+    try:
+        svg_data_uri = S.render_position(fen, from_uci, to_uci, size=BOARD_SIZE,
+                                         arrow_from=arrow_from, arrow_to=arrow_to)
+    except ValueError as e:
+        return jsonify({'error': f'Invalid position or move: {e}'}), 400
+    return jsonify({'svg_data_uri': svg_data_uri})
+
+
+@chess_bp.route('/api/sandbox/suggest', methods=['POST'])
+def api_sandbox_suggest():
+    payload = request.get_json(force=True, silent=True) or {}
+    fen = (payload.get('fen') or '').strip()
+
+    if not fen:
+        return jsonify({'error': 'fen is required'}), 400
+    try:
+        suggestion = S.suggest_move(fen)
+    except ValueError as e:
+        return jsonify({'error': f'Invalid position: {e}'}), 400
+    except (RuntimeError, TimeoutError) as e:
+        return jsonify({'error': f'Engine unavailable: {e}'}), 503
+    return jsonify(suggestion)
+
+
+@chess_bp.route('/api/sandbox/assess', methods=['POST'])
+def api_sandbox_assess():
+    payload = request.get_json(force=True, silent=True) or {}
+    fen = (payload.get('fen') or '').strip()
+    from_uci = payload.get('from')
+    to_uci = payload.get('to')
+    promotion = payload.get('promotion')
+
+    if not fen or not from_uci or not to_uci:
+        return jsonify({'error': 'fen, from and to are required'}), 400
+    try:
+        result = S.assess_move(fen, from_uci, to_uci, promotion)
+    except ValueError as e:
+        return jsonify({'error': f'Invalid position or move: {e}'}), 400
+    except (RuntimeError, TimeoutError) as e:
+        return jsonify({'error': f'Engine unavailable: {e}'}), 503
+    result['badge'] = badge_for(result['assessment'])
+    return jsonify(result)
 
 
 @chess_bp.route('/api/opening_review', methods=['POST'])

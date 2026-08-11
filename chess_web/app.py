@@ -58,6 +58,28 @@ def fmt1(v):
     return '—' if v is None else f'{v:.1f}'
 
 
+# PGN TimeControl values seen in data/games.pgn: "-" (no clock), "base+inc" in
+# seconds (e.g. "600+5"), plain "base" with no increment, or "1/<seconds>" for
+# correspondence (days per move) -- normalize all of those into the compact
+# "minutes+increment" shorthand lichess/chess.com use.
+def fmt_time_control(tc):
+    if not tc or tc == '-':
+        return 'Unlimited'
+    if tc.startswith('1/'):
+        try:
+            days = int(tc[2:]) / 86400
+        except ValueError:
+            return tc
+        return f'{days:g}d/move'
+    base, _, inc = tc.partition('+')
+    try:
+        minutes = int(base) / 60
+    except ValueError:
+        return tc
+    inc_s = int(inc) if inc else 0
+    return f'{minutes:g}+{inc_s}' if inc_s else f'{minutes:g} min'
+
+
 # Threshold -> status-color-class helpers so /stats can color numbers instead of
 # leaving them as plain text, reusing the same good/warning/serious/critical tokens
 # as the move-quality badges. Bands are rough personal-dataset heuristics, not a
@@ -101,7 +123,7 @@ def blunder_class(v):
 @chess_bp.context_processor
 def inject_helpers():
     return {
-        'badge_for': badge_for, 'fmt_pct': fmt_pct, 'fmt1': fmt1,
+        'badge_for': badge_for, 'fmt_pct': fmt_pct, 'fmt1': fmt1, 'fmt_time_control': fmt_time_control,
         'accuracy_class': accuracy_class, 'cpl_class': cpl_class, 'blunder_class': blunder_class,
     }
 

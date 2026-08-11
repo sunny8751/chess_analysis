@@ -49,6 +49,9 @@
     </div>
     {% endif %}
     <div id="ply-caption" class="ply-caption">Starting position</div>
+    <div id="current-highlight" class="highlight-item current-highlight" style="display:none">
+      <span class="hi-move"></span><span class="hi-desc"></span>
+    </div>
     <div class="card explain-panel" id="explain-panel-card">
       <div class="explain-header">
         <span id="explain-subtitle" class="muted">Select a move above to ask why.</span>
@@ -69,9 +72,6 @@
       <button type="button" class="board-tab" data-tab="coaching">Coaching<span id="coaching-tab-spinner" class="spinner" style="display:none"></span></button>
     </div>
     {% endif %}
-    <div id="current-highlight" class="highlight-item current-highlight" style="display:none">
-      <span class="hi-move"></span><span class="hi-desc"></span>
-    </div>
     <div id="panel-moves" class="table-wrap">
     <table>
       <thead>

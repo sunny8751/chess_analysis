@@ -393,6 +393,18 @@
   var sandboxSelected = null;
   var sandboxLegalDests = [];
   var sandboxRenderToken = 0;
+  // True from the moment a move is played until its grade (and arrow) comes
+  // back. Moving again while true would race the still-in-flight request:
+  // Stockfish only grades one move at a time (chess_web/engine_pool's single
+  // shared engine), so a second move's request just queues up behind the
+  // first -- and by the time the first one *does* resolve, this move is no
+  // longer on top of `sandboxMoves`, so its arrow gets silently dropped
+  // instead of shown. Blocking input here instead means every move's grade
+  // is guaranteed to be seen before you play the next one.
+  var sandboxAssessing = false;
+  // {san, from, to} for the anchor position (before any sandbox move has
+  // been played), fetched once on entry -- see requestAnchorSuggestion.
+  var sandboxAnchorSuggestion = null;
 
   var hitgrid = document.getElementById('board-hitgrid');
   var promoPicker = document.getElementById('promo-picker');
@@ -500,11 +512,25 @@
     }
     var k = sandboxMoves.length;
     if (k === 0) {
-      caption.textContent = 'Try a move for ' + (sandboxWhiteToMoveAt(sandboxAnchorPly) ? 'White' : 'Black') + '.';
+      var who = sandboxWhiteToMoveAt(sandboxAnchorPly) ? 'White' : 'Black';
+      caption.textContent = sandboxAssessing ? ('Thinking for ' + who + '…') : ('Try a move for ' + who + '.');
       return;
     }
     var top = sandboxMoves[k - 1];
-    caption.textContent = sandboxPlyLabel(sandboxAnchorPly + k) + top.san;
+    var text = sandboxPlyLabel(sandboxAnchorPly + k) + top.san;
+    if (sandboxAssessing) text += ' — grading…';
+    caption.textContent = text;
+  }
+
+  // The hint-arrow squares for whoever's turn it currently is: the move on
+  // top of `sandboxMoves` already carries its own next-move suggestion
+  // (computed for free alongside its grade, see requestAssessment), or --
+  // back at the anchor with no sandbox moves played yet -- the suggestion
+  // fetched once on entry (see requestAnchorSuggestion).
+  function currentArrowSquares() {
+    var top = sandboxMoves[sandboxMoves.length - 1];
+    if (top) return {from: top.nextBestFrom, to: top.nextBestTo};
+    return sandboxAnchorSuggestion || {from: null, to: null};
   }
 
   function updateSandboxNavButtons() {
@@ -517,13 +543,6 @@
   // move triggered the last fetch, so it stays correct even if the user has
   // since undone/redone past a request that was still in flight.
   //
-  // No arrow to the engine's alternative here (real game replay bakes one
-  // in): its squares belong to the *pre-move* position, but by the time an
-  // assessment comes back the board has already moved on to the post-move
-  // position with the opponent to move -- an arrow drawn there reads as a
-  // suggestion for the opponent's move, not "you should have played this."
-  // The alternative's SAN goes in the badge's tooltip instead, which carries
-  // no such ambiguity.
   function refreshBadgeDisplay() {
     var top = sandboxMoves[sandboxMoves.length - 1];
     if (!top || !top.badge) {
@@ -554,16 +573,58 @@
       entry.assessment = r.data.assessment;
       entry.evalStr = r.data.eval_str;
       entry.bestSan = r.data.best_san;
+      entry.nextBestSan = r.data.next_best_san;
+      entry.nextBestFrom = r.data.next_best_from;
+      entry.nextBestTo = r.data.next_best_to;
       refreshBadgeDisplay();
-    }).catch(function () {});
+      // The hint arrow for whoever moves next comes free out of this same
+      // response (after_result was already an analysis of the resulting
+      // position) -- bake it into a fresh board render now that it's known.
+      // Skipped if the user has since undone past this move (sandboxUndo
+      // releases sandboxAssessing early precisely so they don't have to wait
+      // for this to do that).
+      if (sandboxMoves[sandboxMoves.length - 1] === entry) {
+        renderSandboxBoard(sandboxChess.fen(), entry.from, entry.to, entry.nextBestFrom, entry.nextBestTo);
+      }
+    }).catch(function () {}).finally(function () {
+      sandboxAssessing = false;
+      updateSandboxCaption();
+    });
   }
 
-  function renderSandboxBoard(fen, fromSq, toSq) {
+  // Seeds the hint arrow for the anchor position itself, before any
+  // hypothetical move has been played -- makeSandboxMove's own grading calls
+  // cover every position after that (see requestAssessment above).
+  function requestAnchorSuggestion(fen) {
+    sandboxAssessing = true;
+    updateSandboxCaption();
+    fetch('{{ url_for(".api_sandbox_suggest") }}', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({fen: fen})
+    }).then(function (resp) {
+      return resp.json().then(function (data) { return {ok: resp.ok, data: data}; });
+    }).then(function (r) {
+      if (!sandboxActive || !r.ok || r.data.error) return;
+      sandboxAnchorSuggestion = {san: r.data.best_san, from: r.data.best_from, to: r.data.best_to};
+      if (!sandboxMoves.length) {
+        renderSandboxBoard(sandboxChess.fen(), null, null, sandboxAnchorSuggestion.from, sandboxAnchorSuggestion.to);
+      }
+    }).catch(function () {}).finally(function () {
+      sandboxAssessing = false;
+      updateSandboxCaption();
+    });
+  }
+
+  function renderSandboxBoard(fen, fromSq, toSq, arrowFrom, arrowTo) {
     var myToken = ++sandboxRenderToken;
     fetch('{{ url_for(".api_sandbox_render") }}', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({fen: fen, from: fromSq || null, to: toSq || null})
+      body: JSON.stringify({
+        fen: fen, from: fromSq || null, to: toSq || null,
+        arrow_from: arrowFrom || null, arrow_to: arrowTo || null,
+      })
     }).then(function (resp) { return resp.json(); }).then(function (data) {
       if (myToken !== sandboxRenderToken) return;
       if (data.svg_data_uri) img.src = data.svg_data_uri;
@@ -571,7 +632,10 @@
   }
 
   function afterSandboxPositionChanged(fen, fromSq, toSq) {
-    renderSandboxBoard(fen, fromSq, toSq);
+    // A position being revisited (undo/redo) already carries its own cached
+    // hint arrow -- render it right away instead of waiting on a fetch.
+    var arrow = currentArrowSquares();
+    renderSandboxBoard(fen, fromSq, toSq, arrow.from, arrow.to);
     refreshBadgeDisplay();
     updateSandboxCaption();
     updateSandboxNavButtons();
@@ -594,15 +658,18 @@
       san: result.san, from: result.from, to: result.to, promotion: promotion,
       fenBefore: fenBefore, iconXPct: corner.x, iconYPct: corner.y,
       badge: null, assessment: null, evalStr: null, bestSan: null,
+      nextBestSan: null, nextBestFrom: null, nextBestTo: null,
     };
     sandboxMoves.push(entry);
     sandboxRedo = [];  // a fresh move invalidates whatever Prev had undone
+    sandboxAssessing = true;
     afterSandboxPositionChanged(sandboxChess.fen(), fromSq, toSq);
     requestAssessment(entry);
   }
 
   function sandboxUndo() {
     if (!sandboxActive || !sandboxMoves.length) return;
+    sandboxAssessing = false;  // abandon any grade still in flight for the move being undone
     sandboxRedo.push(sandboxMoves.pop());
     rebuildSandboxFromMoves();
   }
@@ -706,7 +773,7 @@
   }
 
   function onSquarePointerDown(sq, e) {
-    if (!sandboxActive || sandboxChess.isGameOver() || dragState) return;
+    if (!sandboxActive || sandboxChess.isGameOver() || dragState || sandboxAssessing) return;
     var wasSelected = (sandboxSelected === sq);
 
     if (sandboxSelected && !wasSelected && isLegalDest(sq)) {
@@ -761,6 +828,8 @@
     sandboxRedo = [];
     sandboxSelected = null;
     sandboxLegalDests = [];
+    sandboxAssessing = false;
+    sandboxAnchorSuggestion = null;
     sandboxChess = new Chess(positions[sandboxAnchorPly].fen);
     img.src = positions[sandboxAnchorPly].svg_data_uri;
     boardIcon.style.display = 'none';
@@ -773,6 +842,7 @@
     var rows = document.querySelectorAll('tr.ply-row');
     for (var i = 0; i < rows.length; i++) { rows[i].style.pointerEvents = 'none'; rows[i].style.opacity = '0.5'; }
     updateSandboxCaption();
+    requestAnchorSuggestion(sandboxChess.fen());
   }
 
   function exitSandbox() {
@@ -788,6 +858,8 @@
     sandboxMoves = [];
     sandboxRedo = [];
     sandboxSelected = null;
+    sandboxAssessing = false;
+    sandboxAnchorSuggestion = null;
     clearHitHighlights();
     hitgrid.classList.remove('active');
     hidePromoPicker();

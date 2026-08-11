@@ -297,14 +297,33 @@ def api_sandbox_render():
     fen = (payload.get('fen') or '').strip()
     from_uci = payload.get('from')
     to_uci = payload.get('to')
+    arrow_from = payload.get('arrow_from')
+    arrow_to = payload.get('arrow_to')
 
     if not fen:
         return jsonify({'error': 'fen is required'}), 400
     try:
-        svg_data_uri = S.render_position(fen, from_uci, to_uci, size=BOARD_SIZE)
+        svg_data_uri = S.render_position(fen, from_uci, to_uci, size=BOARD_SIZE,
+                                         arrow_from=arrow_from, arrow_to=arrow_to)
     except ValueError as e:
         return jsonify({'error': f'Invalid position or move: {e}'}), 400
     return jsonify({'svg_data_uri': svg_data_uri})
+
+
+@chess_bp.route('/api/sandbox/suggest', methods=['POST'])
+def api_sandbox_suggest():
+    payload = request.get_json(force=True, silent=True) or {}
+    fen = (payload.get('fen') or '').strip()
+
+    if not fen:
+        return jsonify({'error': 'fen is required'}), 400
+    try:
+        suggestion = S.suggest_move(fen)
+    except ValueError as e:
+        return jsonify({'error': f'Invalid position: {e}'}), 400
+    except (RuntimeError, TimeoutError) as e:
+        return jsonify({'error': f'Engine unavailable: {e}'}), 503
+    return jsonify(suggestion)
 
 
 @chess_bp.route('/api/sandbox/assess', methods=['POST'])

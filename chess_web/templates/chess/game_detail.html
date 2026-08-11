@@ -25,14 +25,26 @@
       <img id="anim-piece-2" class="anim-piece" alt="">
       <div id="board-move-icon" class="board-move-icon" style="display:none"></div>
     </div>
+    {% if mistake_steps %}
+    <div class="board-tabs" role="tablist">
+      <button type="button" class="board-tab active" data-tab="moves">All Moves</button>
+      <button type="button" class="board-tab" data-tab="coaching">Coaching</button>
+    </div>
+    {% endif %}
     <div class="board-controls">
       <button id="btn-first" type="button" title="Start">&laquo;</button>
-      <button id="btn-prev" type="button" title="Previous move">&lsaquo; Prev</button>
-      <button id="btn-next" type="button" title="Next move">Next &rsaquo;</button>
+      <button id="btn-prev" type="button" title="Previous">&lsaquo; Prev</button>
+      <button id="btn-next" type="button" title="Next">Next &rsaquo;</button>
       <button id="btn-last" type="button" title="End">&raquo;</button>
     </div>
+    {% if summary.highlights %}
+    <div class="board-controls" id="highlight-controls">
+      <button id="btn-hl-prev" type="button" title="Previous highlight">&lsaquo; Highlight</button>
+      <button id="btn-hl-next" type="button" title="Next highlight">Highlight &rsaquo;</button>
+    </div>
+    {% endif %}
     <div id="ply-caption" class="ply-caption">Starting position</div>
-    <div class="card explain-panel">
+    <div class="card explain-panel" id="explain-panel-card">
       <div class="explain-header">
         <span id="explain-subtitle" class="muted">Select a move above to ask why.</span>
         <button id="explain-btn" type="button" disabled>Explain this move</button>
@@ -49,7 +61,7 @@
     <div id="current-highlight" class="highlight-item current-highlight" style="display:none">
       <span class="hi-move"></span><span class="hi-desc"></span>
     </div>
-    <div class="table-wrap">
+    <div id="panel-moves" class="table-wrap">
     <table>
       <thead>
         <tr><th>#</th><th>White</th><th>Eval</th><th class="cpl-cell">CPL</th><th>Black</th><th>Eval</th><th class="cpl-cell">CPL</th></tr>
@@ -73,24 +85,39 @@
       </tbody>
     </table>
     </div>
+    <div id="panel-coaching" class="table-wrap" style="display:none">
+      <div id="coaching-status" class="muted" style="padding:10px 12px;font-size:12.5px;display:none"></div>
+      {% for m in mistake_steps %}
+      <div class="coaching-item" data-ply="{{ m.ply }}" onclick="setPly({{ m.ply }})">
+        <div class="hi-move-row"><span class="assess-icon {{ m.badge.cls }}">{{ m.badge.icon }}</span>{{ m.label }}</div>
+        <div class="coaching-note muted" data-idx="{{ loop.index0 }}"></div>
+      </div>
+      {% endfor %}
+    </div>
   </div>
 </div>
 
-<script id="highlights-data" type="application/json">{{ (summary.highlights or [])|tojson }}</script>
+<script id="highlights-data" type="application/json">{{ highlight_rows|tojson }}</script>
 <script id="positions-data" type="application/json">{{ positions|tojson }}</script>
+<script id="mistake-steps-data" type="application/json">{{ mistake_steps|tojson }}</script>
 <script>
 (function () {
   var positions = JSON.parse(document.getElementById('positions-data').textContent);
   var highlights = JSON.parse(document.getElementById('highlights-data').textContent);
+  var mistakeSteps = JSON.parse(document.getElementById('mistake-steps-data').textContent);
   var ANIM_MS = 180;
   var ply = 0;
   var animating = false;
+  var activeTab = 'moves';
+  var mistakeExplanations = null;
+  var mistakesFetching = false;
   var img = document.getElementById('board-img');
   var caption = document.getElementById('ply-caption');
   var btnFirst = document.getElementById('btn-first');
   var btnPrev = document.getElementById('btn-prev');
   var btnNext = document.getElementById('btn-next');
   var btnLast = document.getElementById('btn-last');
+  var tabButtons = document.querySelectorAll('.board-tab');
   var curHighlight = document.getElementById('current-highlight');
   var curHighlightMove = curHighlight.querySelector('.hi-move');
   var curHighlightDesc = curHighlight.querySelector('.hi-desc');
@@ -108,6 +135,159 @@
   var explainChatSend = document.getElementById('explain-chat-send');
   var explainChatHistories = {};
   var explainChatInFlight = false;
+  var explainPanelCard = document.getElementById('explain-panel-card');
+  var panelMoves = document.getElementById('panel-moves');
+  var panelCoaching = document.getElementById('panel-coaching');
+  var coachingStatus = document.getElementById('coaching-status');
+  var highlightControls = document.getElementById('highlight-controls');
+  var btnHlPrev = document.getElementById('btn-hl-prev');
+  var btnHlNext = document.getElementById('btn-hl-next');
+  var mistakeExplanations = null;
+  var mistakesFetching = false;
+
+  // ply list the "Coaching" tab's Prev/Next step through, in ascending order.
+  // A ply not in it (activeTab === 'moves', represented as null) just means
+  // "every ply" -- see currentList(). highlightPlies is separate: the
+  // next/prev-highlight buttons work the same way in "All Moves" mode
+  // regardless of activeTab's own list.
+  var mistakePlies = mistakeSteps.map(function (s) { return s.ply; });
+  var highlightPlies = (function () {
+    var seen = {};
+    highlights.forEach(function (hl) { seen[hl.ply] = true; });
+    return Object.keys(seen).map(Number).sort(function (a, b) { return a - b; });
+  })();
+
+  function currentList() {
+    if (activeTab === 'coaching') return mistakePlies;
+    return null;
+  }
+
+  function goPrevHighlight() {
+    for (var i = highlightPlies.length - 1; i >= 0; i--) {
+      if (highlightPlies[i] < ply) { setPly(highlightPlies[i]); return; }
+    }
+  }
+  function goNextHighlight() {
+    for (var i = 0; i < highlightPlies.length; i++) {
+      if (highlightPlies[i] > ply) { setPly(highlightPlies[i]); return; }
+    }
+  }
+
+  // Scrolls `panel` (a scrollable .table-wrap) so `row` sits flush against its
+  // top edge, rather than merely being visible -- the "current item always at
+  // the very top" behavior for all three side-panel views. panel-moves has a
+  // sticky <thead> pinned at the container's top (base.html's global `th`
+  // rule); without subtracting its height here, the target row scrolls to
+  // underneath it and ends up half-covered.
+  function scrollRowToTop(panel, row) {
+    if (!panel || !row) return;
+    var panelRect = panel.getBoundingClientRect();
+    var rowRect = row.getBoundingClientRect();
+    var thead = panel.querySelector('thead');
+    var headerHeight = thead ? thead.getBoundingClientRect().height : 0;
+    panel.scrollTop += (rowRect.top - panelRect.top - headerHeight);
+  }
+
+  function updateSidePanel(p) {
+    panelMoves.style.display = activeTab === 'moves' ? '' : 'none';
+    panelCoaching.style.display = activeTab === 'coaching' ? '' : 'none';
+    explainPanelCard.style.display = activeTab === 'coaching' ? 'none' : '';
+    if (highlightControls) highlightControls.style.display = activeTab === 'moves' ? '' : 'none';
+
+    if (activeTab === 'moves') {
+      var activeRow = null;
+      var rows = panelMoves.querySelectorAll('tr.ply-row');
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        var active = (parseInt(r.dataset.whitePly, 10) === ply) || (parseInt(r.dataset.blackPly, 10) === ply);
+        r.classList.toggle('active', active);
+        if (active) activeRow = r;
+      }
+      scrollRowToTop(panelMoves, activeRow);
+    } else if (activeTab === 'coaching') {
+      var activeCRow = null;
+      panelCoaching.querySelectorAll('.coaching-item').forEach(function (row) {
+        var active = (parseInt(row.dataset.ply, 10) === ply);
+        row.classList.toggle('active', active);
+        if (active) activeCRow = row;
+      });
+      scrollRowToTop(panelCoaching, activeCRow);
+    }
+  }
+
+  function fetchCoachingNotes() {
+    if (mistakesFetching || mistakeExplanations) return;
+    mistakesFetching = true;
+    coachingStatus.textContent = 'Generating coaching notes for all ' + mistakeSteps.length + ' moves…';
+    coachingStatus.className = 'muted';
+    coachingStatus.style.display = '';
+    fetch('{{ url_for(".api_game_review") }}', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({game_id: {{ game_id }}})
+    }).then(function (resp) {
+      return resp.json().then(function (data) { return {ok: resp.ok, status: resp.status, data: data}; });
+    }).then(function (r) {
+      if (!r.ok || r.data.error || !r.data.explanations || r.data.explanations.length !== mistakeSteps.length) {
+        coachingStatus.textContent = (r.data && r.data.error) || ('Coaching notes could not be generated (' + r.status + ') — click to retry.');
+        coachingStatus.className = 'explain-error';
+        return;
+      }
+      mistakeExplanations = r.data.explanations;
+      coachingStatus.style.display = 'none';
+      panelCoaching.querySelectorAll('.coaching-note').forEach(function (el) {
+        el.textContent = mistakeExplanations[parseInt(el.dataset.idx, 10)];
+        el.className = 'coaching-note';
+      });
+    }).catch(function (e) {
+      coachingStatus.textContent = 'Network error: ' + e.message + ' — click to retry.';
+      coachingStatus.className = 'explain-error';
+    }).finally(function () {
+      mistakesFetching = false;
+    });
+  }
+
+  coachingStatus.addEventListener('click', function () {
+    if (coachingStatus.className.indexOf('explain-error') !== -1) fetchCoachingNotes();
+  });
+
+  function updateNavButtons() {
+    var list = currentList();
+    if (!list) {
+      btnFirst.disabled = btnPrev.disabled = (ply === 0);
+      btnLast.disabled = btnNext.disabled = (ply === positions.length - 1);
+    } else {
+      btnFirst.disabled = btnPrev.disabled = !list.some(function (p) { return p < ply; });
+      btnLast.disabled = btnNext.disabled = !list.some(function (p) { return p > ply; });
+    }
+    if (btnHlPrev) {
+      btnHlPrev.disabled = !highlightPlies.some(function (p) { return p < ply; });
+      btnHlNext.disabled = !highlightPlies.some(function (p) { return p > ply; });
+    }
+  }
+
+  function goFirst() {
+    var list = currentList();
+    setPly(list ? list[0] : 0);
+  }
+  function goLast() {
+    var list = currentList();
+    setPly(list ? list[list.length - 1] : positions.length - 1);
+  }
+  function goPrev() {
+    var list = currentList();
+    if (!list) { setPly(ply - 1); return; }
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (list[i] < ply) { setPly(list[i]); return; }
+    }
+  }
+  function goNext() {
+    var list = currentList();
+    if (!list) { setPly(ply + 1); return; }
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] > ply) { setPly(list[i]); return; }
+    }
+  }
 
   function addExplainChatMsg(role, text) {
     var div = document.createElement('div');
@@ -134,6 +314,7 @@
   }
 
   function updateExplainPanel(p) {
+    if (activeTab === 'coaching') return; // whole card is hidden -- see updateSidePanel
     explainBtn.disabled = (ply === 0) || explainInFlight;
     if (ply === 0) {
       explainSubtitle.textContent = 'Select a move above to ask why.';
@@ -160,22 +341,21 @@
     return matches[0];
   }
 
-  function applyState(p) {
-    img.src = p.svg_data_uri;
+  // Everything about the new ply except the board image itself: caption, nav
+  // button state, the side panel (including its scroll-to-top), the highlight
+  // bar, the move-quality badge, and the explain panel. Split out of applyState
+  // so animateStep can fire it the instant a move starts (metadata isn't tied
+  // to the piece-slide animation) instead of waiting ANIM_MS for the visual
+  // transition to finish.
+  function applyMetaState(p) {
     if (p.san) {
       caption.textContent = (p.is_white_move ? (p.move_number + '. ') : (p.move_number + '... ')) + p.san;
     } else {
       caption.textContent = 'Starting position';
     }
-    btnFirst.disabled = btnPrev.disabled = (ply === 0);
-    btnLast.disabled = btnNext.disabled = (ply === positions.length - 1);
-    var rows = document.querySelectorAll('tr.ply-row');
-    for (var i = 0; i < rows.length; i++) {
-      var r = rows[i];
-      var active = (parseInt(r.dataset.whitePly, 10) === ply) || (parseInt(r.dataset.blackPly, 10) === ply);
-      r.classList.toggle('active', active);
-    }
+    updateNavButtons();
     var hl = highlightForPosition(p);
+    updateSidePanel(p);
     if (hl) {
       curHighlightMove.textContent = hl.move_notation;
       curHighlightDesc.textContent = hl.description;
@@ -194,6 +374,11 @@
     }
     window.currentPly = ply;
     updateExplainPanel(p);
+  }
+
+  function applyState(p) {
+    img.src = p.svg_data_uri;
+    applyMetaState(p);
   }
 
   function hidePieces() {
@@ -237,6 +422,8 @@
     }
 
     animating = true;
+    ply = target;
+    applyMetaState(positions[ply]);
     // Swap to the "transit" board render (post-move position with the flying
     // piece(s) erased from their landing square) so the static image doesn't
     // keep drawing them at rest -- doubled up with the flying copies -- for
@@ -260,8 +447,7 @@
     });
     setTimeout(function () {
       hidePieces();
-      ply = target;
-      applyState(positions[ply]);
+      img.src = positions[ply].svg_data_uri;
       animating = false;
     }, ANIM_MS);
   }
@@ -278,13 +464,39 @@
     }
   };
 
-  btnFirst.addEventListener('click', function () { setPly(0); });
-  btnPrev.addEventListener('click', function () { setPly(ply - 1); });
-  btnNext.addEventListener('click', function () { setPly(ply + 1); });
-  btnLast.addEventListener('click', function () { setPly(positions.length - 1); });
+  btnFirst.addEventListener('click', goFirst);
+  btnPrev.addEventListener('click', goPrev);
+  btnNext.addEventListener('click', goNext);
+  btnLast.addEventListener('click', goLast);
+  if (btnHlPrev) {
+    btnHlPrev.addEventListener('click', goPrevHighlight);
+    btnHlNext.addEventListener('click', goNextHighlight);
+  }
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'ArrowLeft') setPly(ply - 1);
-    if (e.key === 'ArrowRight') setPly(ply + 1);
+    if (e.key === 'ArrowLeft') goPrev();
+    if (e.key === 'ArrowRight') goNext();
+  });
+
+  tabButtons.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var tab = btn.dataset.tab;
+      if (tab === activeTab) return;
+      activeTab = tab;
+      tabButtons.forEach(function (b) { b.classList.toggle('active', b === btn); });
+      if (activeTab === 'coaching') fetchCoachingNotes();
+      var list = currentList();
+      if (list && list.indexOf(ply) === -1) {
+        var target = list[list.length - 1];
+        for (var i = 0; i < list.length; i++) {
+          if (list[i] >= ply) { target = list[i]; break; }
+        }
+        setPly(target);
+      } else {
+        updateNavButtons();
+        updateSidePanel(positions[ply]);
+        updateExplainPanel(positions[ply]);
+      }
+    });
   });
 
   explainBtn.addEventListener('click', function () {
@@ -421,25 +633,6 @@
 
 <h2>Evaluation graph</h2>
 <div class="card">{{ eval_svg|safe }}</div>
-
-{% if summary.highlights %}
-<details class="card">
-  <summary>Highlights</summary>
-  <div style="margin-top:12px">
-  {% for phase_key, phase_label in [('opening', 'Opening'), ('middlegame', 'Middlegame'), ('endgame', 'Endgame')] %}
-    {% set items = highlights_by_phase[phase_key] %}
-    {% if items %}
-    <p style="margin:14px 0 4px;font-size:12px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.03em">{{ phase_label }}</p>
-    {% for hl in items|sort(attribute='priority', reverse=True) %}
-    <div class="highlight-item">
-      <span class="hi-move">{{ hl.move_notation }}</span>{{ hl.description }}
-    </div>
-    {% endfor %}
-    {% endif %}
-  {% endfor %}
-  </div>
-</details>
-{% endif %}
 
 <h2>Ask the AI</h2>
 <div class="card chat-panel">

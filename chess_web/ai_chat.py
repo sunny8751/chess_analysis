@@ -233,12 +233,16 @@ def _format_movetext(sans: List[str]) -> str:
 
 
 def chat(system_prompt: str, history: Optional[List[Dict[str, str]]],
-         message: str) -> Tuple[Optional[str], Optional[str]]:
+         message: str, max_tokens: Optional[int] = None) -> Tuple[Optional[str], Optional[str]]:
     """Send one turn to Claude. Returns (reply, error) -- exactly one is not None.
 
     Every failure mode (missing key, auth failure, network/API error, unexpected
     exception) is turned into a plain string in `error` rather than propagated, so
     the /api/chat route can always return clean JSON instead of a stack trace.
+
+    max_tokens overrides the default MAX_TOKENS budget, for callers (e.g.
+    game_review's batched multi-step writeup) whose replies are longer than a single
+    move/chat turn.
     """
     if not os.environ.get("ANTHROPIC_API_KEY"):
         return None, "AI chat isn't configured — set ANTHROPIC_API_KEY."
@@ -248,9 +252,13 @@ def chat(system_prompt: str, history: Optional[List[Dict[str, str]]],
 
     try:
         client = _get_client()
+        # claude-opus-5 thinks by default, and max_tokens caps thinking + text together --
+        # without this, a batched multi-step reply can burn the whole budget on thinking
+        # and return zero response text. None of this app's prompts need extended reasoning.
         response = client.messages.create(
             model=MODEL,
-            max_tokens=MAX_TOKENS,
+            max_tokens=max_tokens or MAX_TOKENS,
+            thinking={"type": "disabled"},
             system=system_prompt,
             messages=messages,
         )

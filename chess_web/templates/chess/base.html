@@ -162,6 +162,13 @@
   .current-highlight .hi-move { color: var(--fill); }
   .highlight-item:last-child { border-bottom: none; }
   .highlight-item .hi-move { color: var(--text-muted); font-size: 12px; margin-right: 6px; }
+  .coaching-item { padding: 10px 8px; margin: 0 -8px; border-bottom: 1px solid var(--gridline);
+    font-size: 13px; cursor: pointer; }
+  .coaching-item:last-child { border-bottom: none; }
+  .coaching-item.active { background: var(--track); border-radius: 6px; }
+  .coaching-item .hi-move-row { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+  .coaching-item .coaching-note { margin-top: 4px; font-size: 12.5px; white-space: pre-wrap; }
+  #coaching-status.explain-error { cursor: pointer; text-decoration: underline; color: var(--critical); }
   .chat-panel { display: flex; flex-direction: column; gap: 10px; }
   .chat-log { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto;
     padding: 4px 2px; }
@@ -183,6 +190,12 @@
   .explain-header button:disabled { opacity: 0.5; cursor: default; }
   .explain-body { font-size: 13.5px; white-space: pre-wrap; }
   .explain-body.explain-error { color: var(--critical); }
+  .board-tabs { display: flex; gap: 6px; justify-content: center; margin-bottom: 10px; }
+  .board-tabs .board-tab { font: inherit; font-size: 12.5px; padding: 5px 12px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--card); color: var(--text-muted); cursor: pointer;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  .board-tabs .board-tab:hover { background: var(--page); }
+  .board-tabs .board-tab.active { background: var(--fill); color: #fff; border-color: var(--fill); }
 
   @media (max-width: 700px) {
     .table-wrap, .move-list-panel .table-wrap, .chat-log {

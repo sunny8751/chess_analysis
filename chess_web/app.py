@@ -17,6 +17,7 @@ from chess_web import board as B
 from chess_web import charts as C
 from chess_web import data as D
 from chess_web import explain as E
+from chess_web import game_review as GR
 from chess_web import opening_review as OR
 
 chess_bp = Blueprint('chess', __name__, template_folder='templates')
@@ -148,27 +149,39 @@ def game_detail(game_id):
     for p in positions:
         p['badge'] = ply_badge.get(p['ply'])
 
-    highlights_by_phase = {'opening': [], 'middlegame': [], 'endgame': []}
+    # Chronological order (not priority) so the JS's next/prev-highlight buttons walk
+    # the game in play order -- each row also carries the ply so the JS's range-matching
+    # (current-highlight bar) and jump logic can use it directly.
+    highlight_rows = []
     if summary:
-        for hl in summary.highlights:
-            if hl.move_number <= summary.opening_end:
-                highlights_by_phase['opening'].append(hl)
-            elif hl.move_number < summary.middlegame_end:
-                highlights_by_phase['middlegame'].append(hl)
-            else:
-                highlights_by_phase['endgame'].append(hl)
+        for hl in sorted(summary.highlights, key=lambda h: (h.move_number, 0 if h.is_white else 1)):
+            highlight_rows.append({
+                'move_number': hl.move_number, 'move_number_end': hl.move_number_end,
+                'is_white': hl.is_white, 'priority': hl.priority,
+                'move_notation': hl.move_notation, 'description': hl.description,
+                'ply': hl.move_number * 2 - (1 if hl.is_white else 0),
+            })
 
     player_color = D.player_side(h)
     player_result = D.player_result(result, player_color)
     termination = D.termination_reason(h)
 
+    mistake_steps = []
+    for i, m in enumerate(D.game_mistakes(game_id)):
+        label = f"{m['move_number']}.{m['san']}" if m['is_white'] else f"{m['move_number']}...{m['san']}"
+        ply = m['move_number'] * 2 - (1 if m['is_white'] else 0)
+        mistake_steps.append({
+            'index': i, 'ply': ply, 'label': label,
+            'assess': m['assess'], 'cpl': m['cpl'], 'badge': badge_for(m['assess']),
+        })
+
     return render_template(
         'chess/game_detail.html', active='games',
         game_id=game_id, headers=h, result=result,
         summary=summary, positions=positions, eval_svg=eval_svg,
-        move_rows=move_rows, highlights_by_phase=highlights_by_phase,
+        move_rows=move_rows, highlight_rows=highlight_rows,
         player_name=D.PLAYER_NAME, player_result=player_result,
-        termination=termination,
+        termination=termination, mistake_steps=mistake_steps,
     )
 
 
@@ -287,6 +300,30 @@ def api_explain_chat():
     if error:
         return jsonify({'error': error}), 503
     return jsonify({'reply': reply})
+
+
+@chess_bp.route('/api/game_review', methods=['POST'])
+def api_game_review():
+    payload = request.get_json(force=True, silent=True) or {}
+    game_id = payload.get('game_id')
+
+    if game_id is None:
+        return jsonify({'error': 'game_id is required'}), 400
+    try:
+        game_id = int(game_id)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'game_id must be an integer'}), 400
+
+    game, moves = D.get_game(game_id)
+    if game is None:
+        return jsonify({'error': 'game not found'}), 404
+    if not moves:
+        return jsonify({'error': 'This game has no analysis data.'}), 400
+
+    explanations, error = GR.review(game_id, game, moves)
+    if error:
+        return jsonify({'error': error}), 503
+    return jsonify({'explanations': explanations})
 
 
 @chess_bp.route('/api/opening_review', methods=['POST'])

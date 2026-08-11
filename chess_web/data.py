@@ -222,6 +222,49 @@ def opening_mistakes(eco: str, name: str, player_name: str = PLAYER_NAME) -> Lis
     return out
 
 
+def game_mistakes(game_id: int, player_name: str = PLAYER_NAME) -> List[Dict[str, Any]]:
+    """`player_name`'s non-best moves (inaccuracy/mistake/miss/blunder) across the whole
+    of one game (no opening-phase cutoff, unlike opening_mistakes). Feeds
+    chess_web.game_review's per-game "Review My Errors" lesson, which also needs each
+    mistake's pre-move FEN to render a board -- not present on MoveData itself, so it's
+    pulled from chess_core.analyze.extract_moves (the same helper chess_web.explain uses).
+    """
+    from chess_core.analyze import extract_moves
+
+    game, moves = get_game(game_id)
+    if game is None or not moves:
+        return []
+    h = game.headers
+    white, black = h.get("White"), h.get("Black")
+    if player_name not in (white, black):
+        return []
+    is_white = white == player_name
+
+    fen_before_by_key = {
+        (mi.move_number, mi.is_white_move): mi.fen_before for mi in extract_moves(game)
+    }
+
+    out: List[Dict[str, Any]] = []
+    for m in moves:
+        san = m.white_move if is_white else m.black_move
+        assess = m.assess_white if is_white else m.assess_black
+        if not san or assess not in _NON_BEST_ASSESSMENTS:
+            continue
+        fen_before = fen_before_by_key.get((m.move_number, is_white))
+        if fen_before is None:
+            continue
+        out.append({
+            "move_number": m.move_number, "is_white": is_white,
+            "san": san, "assess": assess,
+            "cpl": m.cpl_white if is_white else m.cpl_black,
+            "best": m.best_white if is_white else m.best_black,
+            "best2": m.best_white_2 if is_white else m.best_black_2,
+            "best3": m.best_white_3 if is_white else m.best_black_3,
+            "fen_before": fen_before,
+        })
+    return out
+
+
 def aggregate_stats(player_name: str = PLAYER_NAME) -> Dict[str, Any]:
     """Aggregate PlayerStatistics/PhaseStatistics across every analyzed game featuring
     `player_name`, for the /stats page.

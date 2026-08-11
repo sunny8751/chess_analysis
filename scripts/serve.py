@@ -26,4 +26,7 @@ app.register_blueprint(chess_bp)
 if __name__ == '__main__':
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8766
     print(f'serving on http://0.0.0.0:{port}')
-    app.run(host='0.0.0.0', port=port, debug=False)
+    # use_reloader restarts the process on source changes; use_debugger stays
+    # off since this binds 0.0.0.0 and Werkzeug's interactive debugger would
+    # otherwise let anyone who can reach the port execute arbitrary code.
+    app.run(host='0.0.0.0', port=port, debug=False, use_reloader=True, use_debugger=False)

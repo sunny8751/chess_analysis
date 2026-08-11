@@ -125,7 +125,7 @@ def render_ply_positions(game: "chess.pgn.Game", moves=None, size: int = 400) ->
         "move_number": 0,
         "is_white_move": None,
         "fen": board.fen(),
-        "svg_data_uri": _svg_data_uri(board, None, size),
+        "svg_data_uri": svg_data_uri(board, None, size),
     })
 
     node = game
@@ -176,8 +176,8 @@ def render_ply_positions(game: "chess.pgn.Game", moves=None, size: int = 400) ->
             "move_number": (ply + 1) // 2,
             "is_white_move": is_white_move,
             "fen": board.fen(),
-            "svg_data_uri": _svg_data_uri(board, move, size, arrows=arrows),
-            "transit_svg_data_uri": _svg_data_uri(transit_board, move, size),
+            "svg_data_uri": svg_data_uri(board, move, size, arrows=arrows),
+            "transit_svg_data_uri": svg_data_uri(transit_board, move, size),
             "to_x_pct": icon_x,
             "to_y_pct": icon_y,
             "anim_from_x_pct": anim_from_x,
@@ -191,7 +191,7 @@ def render_ply_positions(game: "chess.pgn.Game", moves=None, size: int = 400) ->
     return positions
 
 
-def _svg_data_uri(board: "chess.Board", lastmove, size: int, arrows=None) -> str:
+def svg_data_uri(board: "chess.Board", lastmove, size: int, arrows=None) -> str:
     svg = chess.svg.board(board, lastmove=lastmove, size=size, arrows=arrows or [])
     b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
     return f"data:image/svg+xml;base64,{b64}"

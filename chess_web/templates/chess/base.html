@@ -184,6 +184,28 @@
   .explain-body { font-size: 13.5px; white-space: pre-wrap; }
   .explain-body.explain-error { color: var(--critical); }
 
+  /* sandbox ("Try moves") mode */
+  .board-controls button.sandbox-toggle.active { background: var(--fill); color: #fff; border-color: var(--fill); }
+  .board-img-frame.sandbox-active #board-img { border: 2px solid var(--fill); }
+  /* chess.svg (coordinates=True, borders=False) insets the actual 8x8 grid by a
+     15-unit margin inside its 390-unit viewBox (see board.py's _MARGIN/_FULL) --
+     the hitgrid must match that inset exactly or clicks drift off their squares. */
+  .board-hitgrid { position: absolute; top: 3.8462%; left: 3.8462%; right: 3.8462%; bottom: 3.8462%;
+    display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); z-index: 6; display: none; }
+  .board-hitgrid.active { display: grid; }
+  .hit-sq { position: relative; cursor: pointer; touch-action: none; }
+  .hit-sq.selected { background: rgba(42,120,214,0.35); }
+  .hit-sq.legal-dest::after { content: ''; position: absolute; left: 50%; top: 50%; width: 26%; height: 26%;
+    transform: translate(-50%,-50%); border-radius: 50%; background: rgba(42,120,214,0.55); pointer-events: none; }
+  .hit-sq.legal-capture::after { width: 78%; height: 78%; background: transparent;
+    border: 4px solid rgba(42,120,214,0.55); box-sizing: border-box; border-radius: 50%; }
+  .drag-ghost { position: fixed; pointer-events: none; z-index: 30; line-height: 1;
+    transform: translate(-50%, -50%); filter: drop-shadow(0 2px 5px rgba(0,0,0,0.5)); }
+  .promo-picker { position: absolute; z-index: 8; display: flex; background: var(--card); border: 1px solid var(--border);
+    border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,0.3); overflow: hidden; transform: translate(-50%, -50%); }
+  .promo-picker button { font: inherit; font-size: 20px; width: 34px; height: 34px; border: none; background: none;
+    cursor: pointer; color: var(--text-primary); }
+  .promo-picker button:hover { background: var(--page); }
   @media (max-width: 700px) {
     .table-wrap, .move-list-panel .table-wrap, .chat-log {
       scrollbar-width: none; -ms-overflow-style: none;

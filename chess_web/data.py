@@ -127,10 +127,25 @@ def termination_reason(headers: Mapping[str, str]) -> Optional[str]:
     return reason[:1].upper() + reason[1:] if reason else text
 
 
+_rows_cache: Dict[str, Any] = {"key": None, "rows": None}
+
+
 def game_list_rows(limit: Optional[int] = None) -> List[Dict[str, Any]]:
     """One row per game in data/games.pgn, newest first, for the /games list page.
+    Cached until data/games.pgn's mtime changes (same pattern as aggregate_stats) --
+    building a row means computing a full GameSummary, so even capped to `limit`
+    games this is worth not repeating on every request.
+    """
+    mtime = GAMES_PGN.stat().st_mtime if GAMES_PGN.exists() else None
+    cache_key = (mtime, limit)
+    if _rows_cache["key"] != cache_key:
+        _rows_cache["rows"] = _compute_game_list_rows(limit)
+        _rows_cache["key"] = cache_key
+    return _rows_cache["rows"]
 
-    Building a row means computing a full GameSummary, which stops being "cheap
+
+def _compute_game_list_rows(limit: Optional[int]) -> List[Dict[str, Any]]:
+    """Building a row means computing a full GameSummary, which stops being "cheap
     across every game" once the history is thousands of games long. If `limit` is
     given and smaller than the total, only the `limit` most recent games (by date)
     get summarized -- picking that subset is a cheap headers-only sort over the

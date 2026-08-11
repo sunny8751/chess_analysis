@@ -168,7 +168,15 @@
   .coaching-item.active { background: var(--track); border-radius: 6px; }
   .coaching-item .hi-move-row { display: flex; align-items: center; gap: 6px; font-weight: 600; }
   .coaching-item .coaching-note { margin-top: 4px; font-size: 12.5px; white-space: pre-wrap; }
-  #coaching-status.explain-error { cursor: pointer; text-decoration: underline; color: var(--critical); }
+  .coaching-status { display: flex; align-items: center; gap: 8px; padding: 10px 12px; font-size: 12.5px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--page); margin-bottom: 8px; }
+  .coaching-status.explain-error { cursor: pointer; border-color: var(--critical); color: var(--critical); }
+  .coaching-status.explain-error:hover { text-decoration: underline; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spinner { width: 13px; height: 13px; border: 2px solid var(--border); border-top-color: var(--fill);
+    border-radius: 50%; animation: spin 0.7s linear infinite; flex: none; display: inline-block; }
+  .board-tab .spinner { width: 10px; height: 10px; margin-left: 6px; vertical-align: -1px;
+    border-color: rgba(255,255,255,0.4); border-top-color: #fff; }
   .chat-panel { display: flex; flex-direction: column; gap: 10px; }
   .chat-log { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto;
     padding: 4px 2px; }

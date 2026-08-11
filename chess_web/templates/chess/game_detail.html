@@ -28,7 +28,7 @@
     {% if mistake_steps %}
     <div class="board-tabs" role="tablist">
       <button type="button" class="board-tab active" data-tab="moves">All Moves</button>
-      <button type="button" class="board-tab" data-tab="coaching">Coaching</button>
+      <button type="button" class="board-tab" data-tab="coaching">Coaching<span id="coaching-tab-spinner" class="spinner" style="display:none"></span></button>
     </div>
     {% endif %}
     <div class="board-controls">
@@ -41,6 +41,12 @@
     <div class="board-controls" id="highlight-controls">
       <button id="btn-hl-prev" type="button" title="Previous highlight">&lsaquo; Highlight</button>
       <button id="btn-hl-next" type="button" title="Next highlight">Highlight &rsaquo;</button>
+    </div>
+    {% endif %}
+    {% if mistake_steps %}
+    <div class="board-controls" id="lesson-controls" style="display:none">
+      <button id="btn-lesson-prev" type="button" title="Previous lesson">&lsaquo; Lesson</button>
+      <button id="btn-lesson-next" type="button" title="Next lesson">Lesson &rsaquo;</button>
     </div>
     {% endif %}
     <div id="ply-caption" class="ply-caption">Starting position</div>
@@ -86,7 +92,10 @@
     </table>
     </div>
     <div id="panel-coaching" class="table-wrap" style="display:none">
-      <div id="coaching-status" class="muted" style="padding:10px 12px;font-size:12.5px;display:none"></div>
+      <div id="coaching-status" class="coaching-status muted" style="display:none">
+        <span id="coaching-spinner" class="spinner" style="display:none"></span>
+        <span id="coaching-status-text"></span>
+      </div>
       {% for m in mistake_steps %}
       <div class="coaching-item" data-ply="{{ m.ply }}" onclick="setPly({{ m.ply }})">
         <div class="hi-move-row"><span class="assess-icon {{ m.badge.cls }}">{{ m.badge.icon }}</span>{{ m.label }}</div>
@@ -139,17 +148,22 @@
   var panelMoves = document.getElementById('panel-moves');
   var panelCoaching = document.getElementById('panel-coaching');
   var coachingStatus = document.getElementById('coaching-status');
+  var coachingSpinner = document.getElementById('coaching-spinner');
+  var coachingStatusText = document.getElementById('coaching-status-text');
+  var coachingTabSpinner = document.getElementById('coaching-tab-spinner');
   var highlightControls = document.getElementById('highlight-controls');
   var btnHlPrev = document.getElementById('btn-hl-prev');
   var btnHlNext = document.getElementById('btn-hl-next');
+  var lessonControls = document.getElementById('lesson-controls');
+  var btnLessonPrev = document.getElementById('btn-lesson-prev');
+  var btnLessonNext = document.getElementById('btn-lesson-next');
   var mistakeExplanations = null;
   var mistakesFetching = false;
 
-  // ply list the "Coaching" tab's Prev/Next step through, in ascending order.
-  // A ply not in it (activeTab === 'moves', represented as null) just means
-  // "every ply" -- see currentList(). highlightPlies is separate: the
-  // next/prev-highlight buttons work the same way in "All Moves" mode
-  // regardless of activeTab's own list.
+  // The main Prev/Next always step through every ply, regardless of tab --
+  // these two lists back a *separate* pair of jump buttons each (highlight
+  // buttons shown in "All Moves" mode, lesson buttons in "Coaching" mode)
+  // that skip directly between the plies that matter for that tab.
   var mistakePlies = mistakeSteps.map(function (s) { return s.ply; });
   var highlightPlies = (function () {
     var seen = {};
@@ -157,21 +171,20 @@
     return Object.keys(seen).map(Number).sort(function (a, b) { return a - b; });
   })();
 
-  function currentList() {
-    if (activeTab === 'coaching') return mistakePlies;
-    return null;
-  }
-
-  function goPrevHighlight() {
-    for (var i = highlightPlies.length - 1; i >= 0; i--) {
-      if (highlightPlies[i] < ply) { setPly(highlightPlies[i]); return; }
+  function jumpToPrev(list) {
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (list[i] < ply) { setPly(list[i]); return; }
     }
   }
-  function goNextHighlight() {
-    for (var i = 0; i < highlightPlies.length; i++) {
-      if (highlightPlies[i] > ply) { setPly(highlightPlies[i]); return; }
+  function jumpToNext(list) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] > ply) { setPly(list[i]); return; }
     }
   }
+  function goPrevHighlight() { jumpToPrev(highlightPlies); }
+  function goNextHighlight() { jumpToNext(highlightPlies); }
+  function goPrevLesson() { jumpToPrev(mistakePlies); }
+  function goNextLesson() { jumpToNext(mistakePlies); }
 
   // Scrolls `panel` (a scrollable .table-wrap) so `row` sits flush against its
   // top edge, rather than merely being visible -- the "current item always at
@@ -193,6 +206,7 @@
     panelCoaching.style.display = activeTab === 'coaching' ? '' : 'none';
     explainPanelCard.style.display = activeTab === 'coaching' ? 'none' : '';
     if (highlightControls) highlightControls.style.display = activeTab === 'moves' ? '' : 'none';
+    if (lessonControls) lessonControls.style.display = activeTab === 'coaching' ? '' : 'none';
 
     if (activeTab === 'moves') {
       var activeRow = null;
@@ -218,8 +232,10 @@
   function fetchCoachingNotes() {
     if (mistakesFetching || mistakeExplanations) return;
     mistakesFetching = true;
-    coachingStatus.textContent = 'Generating coaching notes for all ' + mistakeSteps.length + ' moves…';
-    coachingStatus.className = 'muted';
+    coachingTabSpinner.style.display = '';
+    coachingSpinner.style.display = '';
+    coachingStatusText.textContent = 'Generating coaching notes for all ' + mistakeSteps.length + ' moves…';
+    coachingStatus.className = 'coaching-status muted';
     coachingStatus.style.display = '';
     fetch('{{ url_for(".api_game_review") }}', {
       method: 'POST',
@@ -229,8 +245,9 @@
       return resp.json().then(function (data) { return {ok: resp.ok, status: resp.status, data: data}; });
     }).then(function (r) {
       if (!r.ok || r.data.error || !r.data.explanations || r.data.explanations.length !== mistakeSteps.length) {
-        coachingStatus.textContent = (r.data && r.data.error) || ('Coaching notes could not be generated (' + r.status + ') — click to retry.');
-        coachingStatus.className = 'explain-error';
+        coachingSpinner.style.display = 'none';
+        coachingStatusText.textContent = (r.data && r.data.error) || ('Coaching notes could not be generated (' + r.status + ') — click to retry.');
+        coachingStatus.className = 'coaching-status explain-error';
         return;
       }
       mistakeExplanations = r.data.explanations;
@@ -240,10 +257,12 @@
         el.className = 'coaching-note';
       });
     }).catch(function (e) {
-      coachingStatus.textContent = 'Network error: ' + e.message + ' — click to retry.';
-      coachingStatus.className = 'explain-error';
+      coachingSpinner.style.display = 'none';
+      coachingStatusText.textContent = 'Network error: ' + e.message + ' — click to retry.';
+      coachingStatus.className = 'coaching-status explain-error';
     }).finally(function () {
       mistakesFetching = false;
+      coachingTabSpinner.style.display = 'none';
     });
   }
 
@@ -252,42 +271,22 @@
   });
 
   function updateNavButtons() {
-    var list = currentList();
-    if (!list) {
-      btnFirst.disabled = btnPrev.disabled = (ply === 0);
-      btnLast.disabled = btnNext.disabled = (ply === positions.length - 1);
-    } else {
-      btnFirst.disabled = btnPrev.disabled = !list.some(function (p) { return p < ply; });
-      btnLast.disabled = btnNext.disabled = !list.some(function (p) { return p > ply; });
-    }
+    btnFirst.disabled = btnPrev.disabled = (ply === 0);
+    btnLast.disabled = btnNext.disabled = (ply === positions.length - 1);
     if (btnHlPrev) {
       btnHlPrev.disabled = !highlightPlies.some(function (p) { return p < ply; });
       btnHlNext.disabled = !highlightPlies.some(function (p) { return p > ply; });
     }
+    if (btnLessonPrev) {
+      btnLessonPrev.disabled = !mistakePlies.some(function (p) { return p < ply; });
+      btnLessonNext.disabled = !mistakePlies.some(function (p) { return p > ply; });
+    }
   }
 
-  function goFirst() {
-    var list = currentList();
-    setPly(list ? list[0] : 0);
-  }
-  function goLast() {
-    var list = currentList();
-    setPly(list ? list[list.length - 1] : positions.length - 1);
-  }
-  function goPrev() {
-    var list = currentList();
-    if (!list) { setPly(ply - 1); return; }
-    for (var i = list.length - 1; i >= 0; i--) {
-      if (list[i] < ply) { setPly(list[i]); return; }
-    }
-  }
-  function goNext() {
-    var list = currentList();
-    if (!list) { setPly(ply + 1); return; }
-    for (var i = 0; i < list.length; i++) {
-      if (list[i] > ply) { setPly(list[i]); return; }
-    }
-  }
+  function goFirst() { setPly(0); }
+  function goLast() { setPly(positions.length - 1); }
+  function goPrev() { setPly(ply - 1); }
+  function goNext() { setPly(ply + 1); }
 
   function addExplainChatMsg(role, text) {
     var div = document.createElement('div');
@@ -472,6 +471,10 @@
     btnHlPrev.addEventListener('click', goPrevHighlight);
     btnHlNext.addEventListener('click', goNextHighlight);
   }
+  if (btnLessonPrev) {
+    btnLessonPrev.addEventListener('click', goPrevLesson);
+    btnLessonNext.addEventListener('click', goNextLesson);
+  }
   document.addEventListener('keydown', function (e) {
     if (e.key === 'ArrowLeft') goPrev();
     if (e.key === 'ArrowRight') goNext();
@@ -484,18 +487,9 @@
       activeTab = tab;
       tabButtons.forEach(function (b) { b.classList.toggle('active', b === btn); });
       if (activeTab === 'coaching') fetchCoachingNotes();
-      var list = currentList();
-      if (list && list.indexOf(ply) === -1) {
-        var target = list[list.length - 1];
-        for (var i = 0; i < list.length; i++) {
-          if (list[i] >= ply) { target = list[i]; break; }
-        }
-        setPly(target);
-      } else {
-        updateNavButtons();
-        updateSidePanel(positions[ply]);
-        updateExplainPanel(positions[ply]);
-      }
+      updateNavButtons();
+      updateSidePanel(positions[ply]);
+      updateExplainPanel(positions[ply]);
     });
   });
 

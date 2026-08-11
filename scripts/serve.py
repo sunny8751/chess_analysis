@@ -22,6 +22,10 @@ from chess_web.app import chess_bp  # noqa: E402
 
 app = Flask(__name__)
 app.register_blueprint(chess_bp)
+# Werkzeug's reloader only restarts on .py changes, and Flask otherwise caches
+# compiled Jinja templates in memory -- without this, template-only edits
+# (like tweaking game_detail.html) never show up without a manual restart.
+app.config['TEMPLATES_AUTO_RELOAD'] = True
 
 if __name__ == '__main__':
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8766

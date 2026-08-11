@@ -32,7 +32,9 @@
       <button id="btn-prev" type="button" title="Previous move">&lsaquo; Prev</button>
       <button id="btn-next" type="button" title="Next move">Next &rsaquo;</button>
       <button id="btn-last" type="button" title="End">&raquo;</button>
-      <button id="btn-sandbox-toggle" type="button" class="sandbox-toggle" title="Undo the current move and try something else instead">Try another move</button>
+      <button id="btn-sandbox-toggle" type="button" class="sandbox-toggle" aria-label="Try another move" title="Try another move&#10;Undo the current move and try something else instead">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
+      </button>
     </div>
     <div id="ply-caption" class="ply-caption">Starting position</div>
     <div class="card explain-panel">
@@ -835,7 +837,8 @@
     boardIcon.style.display = 'none';
     frame.classList.add('sandbox-active');
     sandboxToggleBtn.classList.add('active');
-    sandboxToggleBtn.textContent = 'Exit try moves';
+    sandboxToggleBtn.title = 'Exit try moves';
+    sandboxToggleBtn.setAttribute('aria-label', 'Exit try moves');
     hitgrid.classList.add('active');
     btnFirst.disabled = btnLast.disabled = true;
     updateSandboxNavButtons();
@@ -865,7 +868,8 @@
     hidePromoPicker();
     frame.classList.remove('sandbox-active');
     sandboxToggleBtn.classList.remove('active');
-    sandboxToggleBtn.textContent = 'Try another move';
+    sandboxToggleBtn.title = 'Try another move\nUndo the current move and try something else instead';
+    sandboxToggleBtn.setAttribute('aria-label', 'Try another move');
     var rows = document.querySelectorAll('tr.ply-row');
     for (var i = 0; i < rows.length; i++) { rows[i].style.pointerEvents = ''; rows[i].style.opacity = ''; }
     applyState(positions[ply]);

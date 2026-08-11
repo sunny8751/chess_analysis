@@ -120,11 +120,33 @@ def blunder_class(v):
     return 'critical'
 
 
+# D.termination_reason() label -> glyph, shown next to the result tag instead of the
+# raw "(Time)"/"(Resignation)" text so the header line stays short -- the full label
+# is still available as a title/aria-label tooltip. Keyed lowercase so matching is
+# case-insensitive; falls back to a generic flag for any label not listed here.
+_TERMINATION_ICON = {
+    'time': '⏱',              # ⏱ stopwatch
+    'resignation': '\U0001F3F3',   # 🏳 white flag
+    'checkmate': '♚',         # ♚ king
+    'agreement': '\U0001F91D',     # 🤝 handshake
+    'stalemate': '½',         # ½
+    'insufficient material': '½',
+    'repetition': '\U0001F501',    # 🔁
+    '50-move rule': '\U0001F501',
+    'abandonment': '\U0001F6AB',   # 🚫
+}
+
+
+def termination_icon(reason):
+    return _TERMINATION_ICON.get((reason or '').strip().lower(), '\U0001F3C1')  # 🏁 fallback
+
+
 @chess_bp.context_processor
 def inject_helpers():
     return {
         'badge_for': badge_for, 'fmt_pct': fmt_pct, 'fmt1': fmt1, 'fmt_time_control': fmt_time_control,
         'accuracy_class': accuracy_class, 'cpl_class': cpl_class, 'blunder_class': blunder_class,
+        'termination_icon': termination_icon,
     }
 
 
@@ -225,6 +247,9 @@ def game_detail(game_id):
             'assess': m['assess'], 'cpl': m['cpl'], 'badge': badge_for(m['assess']),
         })
 
+    white_quality_bar = D.quality_bar_for_stats(summary.white_stats) if summary else None
+    black_quality_bar = D.quality_bar_for_stats(summary.black_stats) if summary else None
+
     return render_template(
         'chess/game_detail.html', active='games',
         game_id=game_id, headers=h, result=result,
@@ -232,6 +257,7 @@ def game_detail(game_id):
         move_rows=move_rows, highlight_rows=highlight_rows,
         player_name=D.PLAYER_NAME, player_result=player_result,
         termination=termination, mistake_steps=mistake_steps,
+        white_quality_bar=white_quality_bar, black_quality_bar=black_quality_bar,
     )
 
 

@@ -148,6 +148,43 @@ def build_summary(
     return summary
 
 
+# (attribute on a GameSummary/aggregate-totals stats object, display label, CSS color
+# var) -- ordered best to worst so the color bar reads as a quality gradient
+# left-to-right. Reuses the same good/warning/serious/critical + brilliant status
+# palette as the move badges in game_detail.html (see app.py's _ASSESS_ICON) so
+# colors mean the same thing everywhere in the app.
+_QUALITY_SEGMENTS = (
+    ("brilliant_moves", "Brilliant", "--brilliant"),
+    ("best_moves", "Best", "--good"),
+    ("good_moves", "Good", "--good"),
+    ("book_moves", "Book", "--text-muted"),
+    ("inaccuracies", "Inaccuracy", "--warning"),
+    ("mistakes", "Mistake", "--serious"),
+    ("misses", "Miss", "--serious"),
+    ("blunders", "Blunder", "--critical"),
+)
+
+
+def build_quality_bar(counts: Mapping[str, int]) -> List[Dict[str, Any]]:
+    """Segment list for the move-quality color bar (chess/stats.html's aggregate
+    breakdown and game_detail.html's per-player summary), given a {segment_key: count}
+    mapping -- see _QUALITY_SEGMENTS for the key/label/color order."""
+    total_moves = sum(counts.values())
+    max_count = max(counts.values(), default=0)
+    return [{
+        "key": key, "label": label, "color": color,
+        "count": counts.get(key, 0),
+        "pct": (counts.get(key, 0) / total_moves * 100) if total_moves else 0.0,
+        "pct_of_max": (counts.get(key, 0) / max_count * 100) if max_count else 0.0,
+    } for key, label, color in _QUALITY_SEGMENTS]
+
+
+def quality_bar_for_stats(stats: Any) -> List[Dict[str, Any]]:
+    """build_quality_bar() for a single player's GameSummary stats object (white_stats
+    or black_stats), as opposed to totals aggregated across many games."""
+    return build_quality_bar({key: getattr(stats, key) for key, _, _ in _QUALITY_SEGMENTS})
+
+
 def _opening_for(moves: Optional[List[Any]]) -> Tuple[Optional[str], Optional[str]]:
     """Last (eco, opening_name) recorded across the move list -- MoveData.opening_name is
     set per-position as OpeningService recognizes book positions, so the last non-empty
@@ -440,38 +477,10 @@ def _compute_aggregate_stats(player_name: str) -> Dict[str, Any]:
     quality_totals: Counter = Counter()
     for g in per_game:
         s = g["stats"]
-        quality_totals["book_moves"] += s.book_moves
-        quality_totals["brilliant_moves"] += s.brilliant_moves
-        quality_totals["best_moves"] += s.best_moves
-        quality_totals["good_moves"] += s.good_moves
-        quality_totals["inaccuracies"] += s.inaccuracies
-        quality_totals["mistakes"] += s.mistakes
-        quality_totals["misses"] += s.misses
-        quality_totals["blunders"] += s.blunders
+        for key, _, _ in _QUALITY_SEGMENTS:
+            quality_totals[key] += getattr(s, key)
 
-    # (key in quality_totals, display label, CSS color var) -- ordered best to worst
-    # so the color bar reads as a quality gradient left-to-right. Reuses the same
-    # good/warning/serious/critical + brilliant status palette as the badges in
-    # game_detail.html (see app.py's _ASSESS_ICON) so colors mean the same thing
-    # everywhere in the app.
-    _QUALITY_SEGMENTS = (
-        ("brilliant_moves", "Brilliant", "--brilliant"),
-        ("best_moves", "Best", "--good"),
-        ("good_moves", "Good", "--good"),
-        ("book_moves", "Book", "--text-muted"),
-        ("inaccuracies", "Inaccuracy", "--warning"),
-        ("mistakes", "Mistake", "--serious"),
-        ("misses", "Miss", "--serious"),
-        ("blunders", "Blunder", "--critical"),
-    )
-    quality_total_moves = sum(quality_totals.values())
-    quality_max = max(quality_totals.values(), default=0)
-    quality_bar = [{
-        "key": key, "label": label, "color": color,
-        "count": quality_totals.get(key, 0),
-        "pct": (quality_totals.get(key, 0) / quality_total_moves * 100) if quality_total_moves else 0.0,
-        "pct_of_max": (quality_totals.get(key, 0) / quality_max * 100) if quality_max else 0.0,
-    } for key, label, color in _QUALITY_SEGMENTS]
+    quality_bar = build_quality_bar(quality_totals)
 
     def phase_avg(phase_key: str) -> Optional[float]:
         vals = [g["phase"][phase_key].accuracy for g in per_game if g["phase"][phase_key].moves > 0]

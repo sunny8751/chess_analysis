@@ -21,9 +21,19 @@ from __future__ import annotations
 
 import pickle
 import sqlite3
+import sys
 import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+# chess.pgn.Game/GameNode pickles as a chain with roughly one recursive
+# pickle frame per ply. The default limit (1000) is already too low for our
+# longest real game (206 plies needs ~1038 on CPython 3.9 -- newer
+# interpreters have lighter frames and don't hit this, which is why this
+# only ever surfaced in prod) and only gets tighter as longer games get
+# backfilled, so raise it generously once here rather than per-call.
+if sys.getrecursionlimit() < 10000:
+    sys.setrecursionlimit(10000)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (

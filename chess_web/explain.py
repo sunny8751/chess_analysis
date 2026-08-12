@@ -12,7 +12,7 @@ for the actual natural-language writeup -- no new Claude-calling code here.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 import chess
 
@@ -86,9 +86,9 @@ def _cache_key(game_id: int, ply: int) -> Tuple[Optional[float], int, int]:
 
 def _build_system_prompt(game_id: int, game: Any, moves: Optional[List[Any]], ply: int,
                          cache_key: Tuple[Optional[float], int, int]) -> Tuple[Optional[str], Optional[str]]:
-    """(system_prompt, error) grounded in this ply's engine PVs -- shared by
-    explain_move (the initial writeup) and explain_chat (follow-up questions about
-    it), so a follow-up doesn't have to re-run Stockfish for a ply already explained."""
+    """(system_prompt, error) grounded in this ply's engine PVs, for explain_move's
+    initial writeup. Cached by (mtime, game_id, ply) so re-explaining the same ply
+    doesn't re-run Stockfish."""
     cached = _prompt_cache.get(cache_key)
     if cached is not None:
         return cached, None
@@ -169,17 +169,3 @@ def explain_move(game_id: int, game: Any, moves: Optional[List[Any]], ply: int,
 
     _explanation_cache[cache_key] = reply
     return reply, None
-
-
-def explain_chat(game_id: int, game: Any, moves: Optional[List[Any]], ply: int,
-                 game_result: Optional[str], history: Optional[List[Dict[str, str]]],
-                 message: str) -> Tuple[Optional[str], Optional[str]]:
-    """(reply, error) for a follow-up question about the move-explanation at `ply`.
-    Reuses the same engine-grounded system prompt `explain_move` built for the
-    initial writeup (recomputing it via Stockfish if the user never actually clicked
-    "Explain this move" for this ply, e.g. after a server restart cleared the cache)."""
-    cache_key = _cache_key(game_id, ply)
-    system_prompt, error = _build_system_prompt(game_id, game, moves, ply, cache_key)
-    if error:
-        return None, error
-    return ai_chat.chat(system_prompt, history, message)

@@ -1,5 +1,6 @@
 {% for row in rows %}
 <tr class="clickable" onclick="location.href='{{ url_for('.game_detail', game_id=row.game_id) }}'">
+  <td title="{{ row.date }}">{{ relative_date(row.date) }}</td>
   <td>{{ fmt_time_control(row.time_control) }}</td>
   <td>
     {% if row.player_result %}<span class="result-tag {{ row.player_result }}">{{ row.player_result|capitalize }}</span>

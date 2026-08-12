@@ -10,6 +10,8 @@ blueprint-relative so it works either way.
 
 from __future__ import annotations
 
+import datetime
+
 from flask import Blueprint, abort, jsonify, render_template, request
 
 from chess_web import ai_chat
@@ -56,6 +58,44 @@ def fmt_pct(v):
 
 def fmt1(v):
     return '—' if v is None else f'{v:.1f}'
+
+
+# PGN Date ("YYYY.MM.DD", chess.com/lichess convention) -> a short relative label,
+# same idea as chess.com/lichess's own game lists. Falls back to the raw string for
+# anything that doesn't fully parse (missing "??" components, empty, future-dated).
+def relative_date(date_str):
+    if not date_str:
+        return '—'
+    try:
+        year, month, day = (int(p) for p in date_str.split('.'))
+        date = datetime.date(year, month, day)
+    except (ValueError, TypeError):
+        return date_str
+    days = (datetime.date.today() - date).days
+    if days < 0:
+        return date_str
+    if days == 0:
+        return 'Today'
+    if days == 1:
+        return 'Yesterday'
+    if days < 7:
+        return f'{days}d ago'
+    if days < 30:
+        return f'{days // 7}w ago'
+    if days < 365:
+        return f'{days // 30}mo ago'
+    return f'{days // 365}y ago'
+
+
+def rolling_average(values, window=10):
+    """Trailing simple moving average, smoothing the /stats accuracy and average-CPL
+    trend charts so a single spiky game doesn't dominate the line. Uses however many
+    games are available at the start of the series rather than padding/truncating."""
+    out = []
+    for i in range(len(values)):
+        chunk = values[max(0, i - window + 1):i + 1]
+        out.append(sum(chunk) / len(chunk))
+    return out
 
 
 # PGN TimeControl values seen in data/games.pgn: "-" (no clock), "base+inc" in
@@ -146,7 +186,7 @@ def inject_helpers():
     return {
         'badge_for': badge_for, 'fmt_pct': fmt_pct, 'fmt1': fmt1, 'fmt_time_control': fmt_time_control,
         'accuracy_class': accuracy_class, 'cpl_class': cpl_class, 'blunder_class': blunder_class,
-        'termination_icon': termination_icon,
+        'termination_icon': termination_icon, 'relative_date': relative_date,
     }
 
 
@@ -255,7 +295,7 @@ def game_detail(game_id):
         game_id=game_id, headers=h, result=result,
         summary=summary, positions=positions, eval_svg=eval_svg, orientation=orientation,
         move_rows=move_rows, highlight_rows=highlight_rows,
-        player_name=D.PLAYER_NAME, player_result=player_result,
+        player_name=D.PLAYER_NAME, player_color=player_color, player_result=player_result,
         termination=termination, mistake_steps=mistake_steps,
         white_quality_bar=white_quality_bar, black_quality_bar=black_quality_bar,
     )
@@ -274,13 +314,21 @@ def stats():
     x_start = _trend_x_label(trend[0]) if trend else None
     x_end = _trend_x_label(trend[-1]) if trend else None
 
+    # Rolling averages, not raw per-game values -- a single spiky game (e.g. one
+    # blunder-fest) would otherwise dominate the line and drown out the trend. Window
+    # scales with history length: a fixed 10-game window barely registers once there
+    # are thousands of games squeezed into the same chart width.
+    window = max(10, len(trend) // 50)
+    accuracy_rolling = rolling_average([g['accuracy'] for g in trend], window)
+    cpl_rolling = rolling_average([g['cpl'] for g in trend], window)
+
     accuracy_svg = C.trend_line(
-        [(i, g['accuracy']) for i, g in enumerate(trend)],
+        list(enumerate(accuracy_rolling)),
         y_min=0, y_max=100, y_fmt=lambda v: f'{v:.0f}%',
         x_start_label=x_start, x_end_label=x_end,
     ) if trend else None
     cpl_svg = C.trend_line(
-        [(i, g['cpl']) for i, g in enumerate(trend)],
+        list(enumerate(cpl_rolling)),
         color_var='--serious', y_fmt=lambda v: f'{v:.0f}',
         x_start_label=x_start, x_end_label=x_end,
     ) if trend else None
@@ -293,6 +341,7 @@ def stats():
     return render_template(
         'chess/stats.html', active='stats',
         agg=agg, accuracy_svg=accuracy_svg, cpl_svg=cpl_svg, blunder_svg=blunder_svg,
+        rolling_window=window,
     )
 
 

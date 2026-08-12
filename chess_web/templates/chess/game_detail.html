@@ -21,7 +21,8 @@
   {% endif %}
 </div>
 <p class="sub">
-  {{ headers.Date or headers.UTCDate }}
+  <span title="{{ headers.Date or headers.UTCDate }}">{{ relative_date(headers.Date or headers.UTCDate) }}</span>
+  &middot; {{ fmt_time_control(headers.TimeControl) }}
   {% if player_result %} &middot; <span class="result-tag {{ player_result }}">{{ player_result|capitalize }}</span>
   {% else %} &middot; Result {{ result }}
   {% endif %}
@@ -34,6 +35,8 @@
 {% if not summary %}
 <div class="card muted">This game has no analysis data.</div>
 {% else %}
+{% set white_label = 'You' if player_color == 'white' else 'Them' %}
+{% set black_label = 'You' if player_color == 'black' else 'Them' %}
 
 <div class="board-panel">
   <div class="board-wrap">
@@ -86,7 +89,7 @@
     <div id="panel-moves" class="table-wrap">
     <table>
       <thead>
-        <tr><th>#</th><th>White</th><th>Eval</th><th class="cpl-cell">CPL</th><th>Black</th><th>Eval</th><th class="cpl-cell">CPL</th></tr>
+        <tr><th>#</th><th>{{ white_label }}</th><th>Eval</th><th class="cpl-cell">CPL</th><th>{{ black_label }}</th><th>Eval</th><th class="cpl-cell">CPL</th></tr>
       </thead>
       <tbody>
         {% for mr in move_rows %}
@@ -1085,7 +1088,7 @@
 <h2>Summary</h2>
 <div class="row">
   <div class="card">
-    <h3 style="margin:0 0 10px;font-size:14px">{{ headers.White }} (White)</h3>
+    <h3 style="margin:0 0 10px;font-size:14px">{{ white_label }} (White)</h3>
     <div class="stat-grid">
       <div class="stat-tile"><div class="stat-label">Accuracy</div><div class="stat-value c-{{ accuracy_class(summary.white_stats.accuracy) }}">{{ fmt1(summary.white_stats.accuracy) }}%</div></div>
       <div class="stat-tile"><div class="stat-label">Avg CPL</div><div class="stat-value c-{{ cpl_class(summary.white_stats.average_cpl) }}">{{ fmt1(summary.white_stats.average_cpl) }}</div></div>
@@ -1106,7 +1109,7 @@
     </div>
   </div>
   <div class="card">
-    <h3 style="margin:0 0 10px;font-size:14px">{{ headers.Black }} (Black)</h3>
+    <h3 style="margin:0 0 10px;font-size:14px">{{ black_label }} (Black)</h3>
     <div class="stat-grid">
       <div class="stat-tile"><div class="stat-label">Accuracy</div><div class="stat-value c-{{ accuracy_class(summary.black_stats.accuracy) }}">{{ fmt1(summary.black_stats.accuracy) }}%</div></div>
       <div class="stat-tile"><div class="stat-label">Avg CPL</div><div class="stat-value c-{{ cpl_class(summary.black_stats.average_cpl) }}">{{ fmt1(summary.black_stats.average_cpl) }}</div></div>
@@ -1131,7 +1134,7 @@
 <h2>Phase breakdown</h2>
 <div class="table-wrap">
   <table>
-    <thead><tr><th>Phase</th><th>White ACPL</th><th>White acc.</th><th>Black ACPL</th><th>Black acc.</th></tr></thead>
+    <thead><tr><th>Phase</th><th>{{ white_label }} ACPL</th><th>{{ white_label }} acc.</th><th>{{ black_label }} ACPL</th><th>{{ black_label }} acc.</th></tr></thead>
     <tbody>
       <tr><td>Opening (through move {{ summary.opening_end }})</td>
         <td class="c-{{ cpl_class(summary.white_opening.average_cpl) }}">{{ fmt1(summary.white_opening.average_cpl) }}</td><td class="c-{{ accuracy_class(summary.white_opening.accuracy) }}">{{ fmt1(summary.white_opening.accuracy) }}%</td>

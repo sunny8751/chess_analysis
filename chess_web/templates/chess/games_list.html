@@ -11,6 +11,7 @@
   <table>
     <thead>
       <tr>
+        <th>Date</th>
         <th>Format</th>
         <th>Result</th>
         <th>Color</th>
@@ -22,7 +23,7 @@
       {% if rows %}
         {% include "chess/_game_rows.html" %}
       {% else %}
-      <tr><td colspan="5" class="muted">No games found. Run scripts/backfill.py to populate data/games.pgn.</td></tr>
+      <tr><td colspan="6" class="muted">No games found. Run scripts/backfill.py to populate data/games.pgn.</td></tr>
       {% endif %}
     </tbody>
   </table>

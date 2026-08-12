@@ -125,7 +125,7 @@ def blunder_class(v):
 # is still available as a title/aria-label tooltip. Keyed lowercase so matching is
 # case-insensitive; falls back to a generic flag for any label not listed here.
 _TERMINATION_ICON = {
-    'time': '⏱',              # ⏱ stopwatch
+    'time': '⌛',          # ⌛ hourglass
     'resignation': '\U0001F3F3',   # 🏳 white flag
     'checkmate': '♚',         # ♚ king
     'agreement': '\U0001F91D',     # 🤝 handshake

@@ -1134,14 +1134,14 @@
     <thead><tr><th>Phase</th><th>White ACPL</th><th>White acc.</th><th>Black ACPL</th><th>Black acc.</th></tr></thead>
     <tbody>
       <tr><td>Opening (through move {{ summary.opening_end }})</td>
-        <td>{{ fmt1(summary.white_opening.average_cpl) }}</td><td>{{ fmt1(summary.white_opening.accuracy) }}%</td>
-        <td>{{ fmt1(summary.black_opening.average_cpl) }}</td><td>{{ fmt1(summary.black_opening.accuracy) }}%</td></tr>
+        <td class="c-{{ cpl_class(summary.white_opening.average_cpl) }}">{{ fmt1(summary.white_opening.average_cpl) }}</td><td class="c-{{ accuracy_class(summary.white_opening.accuracy) }}">{{ fmt1(summary.white_opening.accuracy) }}%</td>
+        <td class="c-{{ cpl_class(summary.black_opening.average_cpl) }}">{{ fmt1(summary.black_opening.average_cpl) }}</td><td class="c-{{ accuracy_class(summary.black_opening.accuracy) }}">{{ fmt1(summary.black_opening.accuracy) }}%</td></tr>
       <tr><td>Middlegame</td>
-        <td>{{ fmt1(summary.white_middlegame.average_cpl) }}</td><td>{{ fmt1(summary.white_middlegame.accuracy) }}%</td>
-        <td>{{ fmt1(summary.black_middlegame.average_cpl) }}</td><td>{{ fmt1(summary.black_middlegame.accuracy) }}%</td></tr>
+        <td class="c-{{ cpl_class(summary.white_middlegame.average_cpl) }}">{{ fmt1(summary.white_middlegame.average_cpl) }}</td><td class="c-{{ accuracy_class(summary.white_middlegame.accuracy) }}">{{ fmt1(summary.white_middlegame.accuracy) }}%</td>
+        <td class="c-{{ cpl_class(summary.black_middlegame.average_cpl) }}">{{ fmt1(summary.black_middlegame.average_cpl) }}</td><td class="c-{{ accuracy_class(summary.black_middlegame.accuracy) }}">{{ fmt1(summary.black_middlegame.accuracy) }}%</td></tr>
       <tr><td>Endgame{% if summary.endgame_type %} ({{ summary.endgame_type }}){% endif %}</td>
-        <td>{{ fmt1(summary.white_endgame.average_cpl) }}</td><td>{{ fmt1(summary.white_endgame.accuracy) }}%</td>
-        <td>{{ fmt1(summary.black_endgame.average_cpl) }}</td><td>{{ fmt1(summary.black_endgame.accuracy) }}%</td></tr>
+        <td class="c-{{ cpl_class(summary.white_endgame.average_cpl) }}">{{ fmt1(summary.white_endgame.average_cpl) }}</td><td class="c-{{ accuracy_class(summary.white_endgame.accuracy) }}">{{ fmt1(summary.white_endgame.accuracy) }}%</td>
+        <td class="c-{{ cpl_class(summary.black_endgame.average_cpl) }}">{{ fmt1(summary.black_endgame.average_cpl) }}</td><td class="c-{{ accuracy_class(summary.black_endgame.accuracy) }}">{{ fmt1(summary.black_endgame.accuracy) }}%</td></tr>
     </tbody>
   </table>
 </div>

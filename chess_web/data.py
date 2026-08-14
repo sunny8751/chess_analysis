@@ -1,6 +1,6 @@
 """Data access + view-model assembly for chess_web routes.
 
-Wraps `chess_core.store.load_games()` (raw PGN + `MoveData` rows) and CARA's
+Wraps `chess_core.store` (raw PGN + `MoveData` rows) and CARA's
 `GameSummaryService` into flask-friendly view models.
 
 Why summaries are recomputed here rather than stored: `chess_core.store.save_game()`
@@ -12,19 +12,26 @@ time a game is opened), so this matches upstream behavior. The computation
 itself is pure Python aggregation over already-analyzed moves (no engine
 calls), so it's cheap even across every game in the file.
 
-game_id: the 0-based index of the game in the order `chess_core.store.load_games()`
-returns it, i.e. file order in data/games.pgn (oldest analyzed game first,
-since scripts/backfill.py only appends). Stable as long as games.pgn isn't
-hand-edited/reordered.
+game_id: the 0-based index of the game in file order in data/games.pgn (oldest
+analyzed game first, since scripts/backfill.py only appends). Stable as long as
+games.pgn isn't hand-edited/reordered.
+
+Loading is two-tier, and staying on the right tier is what keeps this app fast.
+`_index()` is a cheap header-only scan giving one GameRef (id, link, date, byte
+offset) per game; `_materialize()` decodes a single game's moves on demand. The
+list, count, sort, paging and dedup paths must only ever touch the index -- the
+history is thousands of games and decoding all of them costs seconds, so
+`all_games()` is reserved for the aggregate views that truly need every move.
 """
 
 from __future__ import annotations
 
+import gc
 import re
 import threading
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Set, Tuple
 
 from chess_core import cara
 from chess_core.cache import GameCache
@@ -40,8 +47,6 @@ GAMES_PGN = REPO_ROOT / "data" / "games.pgn"
 # default --username, which is what populated data/games.pgn.
 PLAYER_NAME = "sunny8751"
 
-_raw_cache: Dict[str, Any] = {"mtime": None, "games": None}
-_raw_cache_lock = threading.Lock()
 _config: Optional[Dict[str, Any]] = None
 _game_cache = GameCache(REPO_ROOT / "data" / "games_cache.sqlite3")
 
@@ -53,95 +58,215 @@ def _config_cached() -> Dict[str, Any]:
     return _config
 
 
-def _load_raw() -> List[Tuple[Any, Optional[List[Any]]]]:
-    """(chess.pgn.Game, moves_or_None) pairs, cached in-process until data/games.pgn's
-    mtime changes. Backed by _game_cache (chess_core.cache.GameCache), which persists
-    per-game across restarts and only ever does new decode work for games it hasn't
-    seen before -- see that module's docstring for why (games trickle in continuously,
-    and a whole-file cache means every single new game busts everything).
+class GameRef(NamedTuple):
+    """One game's place in data/games.pgn, without any of its content decoded.
 
-    Guarded by _raw_cache_lock so a cold cache (e.g. right after a restart) triggers
-    exactly one reload: waitress serves this from several worker threads, and without
-    the lock every thread that sees a stale mtime at the same time would kick off its
-    own full re-parse of every game in the file, all pounding _game_cache's single
-    SQLite connection at once. That's not just wasted work -- with thousands of games,
-    the pile-up was enough to peg every worker thread simultaneously and make the whole
-    app (including golf_analysis, sharing the same process) unresponsive for minutes.
+    This is the unit the whole index level works in. Everything needed to
+    *list*, count, sort, or page games lives here; `link` additionally keys
+    _game_cache, and `offset` is a byte position to seek to when a game does
+    have to be decoded (see _decode_from_pgn).
     """
-    mtime = GAMES_PGN.stat().st_mtime if GAMES_PGN.exists() else None
-    with _raw_cache_lock:
-        if _raw_cache["mtime"] != mtime:
-            _raw_cache["games"] = _load_raw_via_cache()
-            _raw_cache["mtime"] = mtime
-        return _raw_cache["games"]
+
+    game_id: int
+    link: Optional[str]
+    date: str
+    offset: int
 
 
-def _load_raw_via_cache() -> List[Tuple[Any, Optional[List[Any]]]]:
+# The index (file order, one GameRef per game), rebuilt only when data/games.pgn
+# changes size or mtime. Keeping the index and the decoded games separate is the
+# whole point: an index entry costs a header peek, a decoded game costs an
+# unpickle of its full move list, and the pages that need thousands of games
+# (counting, sorting, dedup) only ever need the former.
+_index_cache: Dict[str, Any] = {"stat": None, "refs": []}
+_index_lock = threading.Lock()
+
+
+def _index() -> List[GameRef]:
+    """Every game in data/games.pgn as a GameRef, in file order.
+
+    Guarded by _index_lock so a cold cache (e.g. right after a restart) triggers
+    exactly one rebuild: waitress serves this from several worker threads, and
+    without the lock every thread that sees a stale stat at the same time would
+    kick off its own full rescan. That pile-up was once enough to peg every
+    worker thread simultaneously and make the whole app (including
+    golf_analysis, sharing the same process) unresponsive for minutes.
+    """
+    st = GAMES_PGN.stat() if GAMES_PGN.exists() else None
+    stat = (st.st_mtime, st.st_size) if st else None
+    with _index_lock:
+        if _index_cache["stat"] != stat:
+            _index_cache["refs"] = _build_index(_index_cache["refs"])
+            _index_cache["stat"] = stat
+        return _index_cache["refs"]
+
+
+def _build_index(previous: List[GameRef]) -> List[GameRef]:
+    """Rescan data/games.pgn into GameRefs, resuming from `previous` where possible.
+
+    backfill.py only ever *appends* whole games to games.pgn, so a rebuild
+    triggered by new analysis landing normally only has to read the bytes past
+    the last game we already know about -- which is what makes the 60-second
+    rsync cadence affordable. Resuming is guarded: we seek to the last known
+    game's offset and confirm it still reads back as the same game before
+    trusting anything before it, and fall back to a full rescan if it doesn't
+    (a hand-edited or reordered file, which also invalidates game_ids -- hence
+    dropping _materialized, which is keyed on them).
+    """
     import chess.pgn
 
-    from chess_core import store
-
     if not GAMES_PGN.exists():
+        _forget_materialized()
         return []
 
-    known = _game_cache.known_links()
-    results: List[Tuple[Any, Optional[List[Any]]]] = []
-
+    refs = list(previous)
     with GAMES_PGN.open("r", encoding="utf-8") as f:
+        resumed = False
+        if refs:
+            last = refs[-1]
+            f.seek(last.offset)
+            headers = chess.pgn.read_headers(f)
+            # Leaves f positioned just past the last known game's headers, so
+            # the scan below picks up cleanly at the next one.
+            resumed = headers is not None and headers.get("Link") == last.link and (
+                headers.get("Date") or headers.get("UTCDate") or ""
+            ) == last.date
+        if not resumed:
+            refs = []
+            _forget_materialized()
+            f.seek(0)
+
         while True:
             pos = f.tell()
             headers = chess.pgn.read_headers(f)
             if headers is None:
                 break
-            link = headers.get("Link")
+            refs.append(GameRef(
+                game_id=len(refs),
+                link=headers.get("Link"),
+                date=headers.get("Date") or headers.get("UTCDate") or "",
+                offset=pos,
+            ))
 
-            cached = _game_cache.get(link) if link and link in known else None
-            if cached is not None:
-                results.append(cached)
-                continue
+    return refs
 
-            # Not cached (or no Link to key on) -- headers-only was cheap to peek at,
-            # but we need the full game (movetext + decoded analysis) now, so rewind
-            # and do the real parse.
-            f.seek(pos)
-            game, moves = store.load_one_game(f)
-            if game is None:
-                break
-            if link:
-                date = headers.get("Date") or headers.get("UTCDate") or ""
-                _game_cache.put(link, date, game, moves)
-            results.append((game, moves))
 
-    return results
+# Decoded (game, moves) pairs, most-recently-used last. Bounded because the
+# whole history decoded at once is hundreds of MB -- the point of going lazy is
+# that a page needs ~100 games, so this only has to cover a page's worth plus
+# whatever a user is clicking through. Keyed on game_id, which is stable as long
+# as games.pgn is append-only (see _build_index for the case where it isn't).
+_MATERIALIZED_MAX = 256
+_materialized: "OrderedDict[int, Tuple[Any, Optional[List[Any]]]]" = OrderedDict()
+_materialized_lock = threading.Lock()
+
+
+def _forget_materialized() -> None:
+    with _materialized_lock:
+        _materialized.clear()
+
+
+def _materialize(ref: GameRef, memoize: bool = True) -> Tuple[Optional[Any], Optional[List[Any]]]:
+    """(chess.pgn.Game, moves_or_None) for one GameRef.
+
+    Served from _game_cache (SQLite, persists across restarts) when that game
+    has been decoded before, which is the overwhelmingly common case -- only
+    genuinely new games pay the gzip+base64 decode, and only once, ever.
+
+    `memoize=False` is for bulk walks over the whole history (all_games): they'd
+    evict the entire LRU on every pass to no benefit, since nothing re-reads a
+    game within one walk.
+    """
+    if memoize:
+        with _materialized_lock:
+            hit = _materialized.get(ref.game_id)
+            if hit is not None:
+                _materialized.move_to_end(ref.game_id)
+                return hit
+
+    pair = _game_cache.get(ref.link) if ref.link else None
+    if pair is None:
+        pair = _decode_from_pgn(ref)
+
+    if memoize:
+        with _materialized_lock:
+            _materialized[ref.game_id] = pair
+            while len(_materialized) > _MATERIALIZED_MAX:
+                _materialized.popitem(last=False)
+    return pair
+
+
+def _decode_from_pgn(ref: GameRef) -> Tuple[Optional[Any], Optional[List[Any]]]:
+    """Read and decode one game straight out of games.pgn at its byte offset,
+    populating _game_cache so it never has to happen again for that game."""
+    from chess_core import store
+
+    with GAMES_PGN.open("r", encoding="utf-8") as f:
+        f.seek(ref.offset)
+        game, moves = store.load_one_game(f)
+    if game is None:
+        return None, None
+    if ref.link:
+        _game_cache.put(ref.link, ref.date, game, moves)
+    return game, moves
+
+
+def total_games() -> int:
+    """How many games are in data/games.pgn. Index-only -- deliberately not
+    len(all_games()), which would decode the entire history to count it."""
+    return len(_index())
 
 
 def all_games() -> List[Tuple[int, Any, Optional[List[Any]]]]:
-    """(game_id, chess.pgn.Game, moves_or_None) for every game in file order."""
-    return [(i, g, m) for i, (g, m) in enumerate(_load_raw())]
+    """(game_id, chess.pgn.Game, moves_or_None) for every game in file order.
+
+    This decodes the whole history and is the expensive path -- only the
+    aggregate views (aggregate_stats, opening_mistakes) genuinely need every
+    game's moves. Anything that just needs to count, sort, page, or dedup should
+    use _index()/total_games() instead.
+
+    GC is held off for the walk: the result holds millions of live objects, and
+    letting the collector rescan that growing heap on its usual gen-2 schedule
+    measured as ~40% of the total time on a full history.
+    """
+    refs = _index()
+    gc_was_enabled = gc.isenabled()
+    if gc_was_enabled:
+        gc.disable()
+    try:
+        out: List[Tuple[int, Any, Optional[List[Any]]]] = []
+        for ref in refs:
+            game, moves = _materialize(ref, memoize=False)
+            if game is not None:
+                out.append((ref.game_id, game, moves))
+        return out
+    finally:
+        if gc_was_enabled:
+            gc.enable()
 
 
 def get_game(game_id: int) -> Tuple[Optional[Any], Optional[List[Any]]]:
     """(chess.pgn.Game, moves) for one game_id, or (None, None) if out of range."""
-    raw = _load_raw()
-    if game_id < 0 or game_id >= len(raw):
+    refs = _index()
+    if game_id < 0 or game_id >= len(refs):
         return None, None
-    return raw[game_id]
+    return _materialize(refs[game_id])
 
 
 def known_links() -> Set[str]:
     """Every stored game's chess.com [Link]. This is the same dedup key
     scripts/backfill.py uses to decide what it's already analyzed, so
     chess_web.pending can subtract it from a fresh chess.com fetch to find
-    games that exist but aren't analyzed yet. Cheap -- headers are already in
-    memory via _load_raw()'s mtime-keyed cache."""
-    return {link for _, g, _ in all_games() if (link := g.headers.get("Link"))}
+    games that exist but aren't analyzed yet. Cheap -- index-only, no game
+    is decoded to answer this."""
+    return {ref.link for ref in _index() if ref.link}
 
 
 def latest_game_date() -> Optional[str]:
     """Newest "YYYY.MM.DD" Date across stored games, or None if there are none.
     Used as the `since_date` floor for incremental chess.com fetches so they
     pull one monthly archive instead of the full history."""
-    dates = [d for _, g, _ in all_games() if (d := g.headers.get("Date") or g.headers.get("UTCDate"))]
+    dates = [ref.date for ref in _index() if ref.date]
     return max(dates) if dates else None
 
 
@@ -278,19 +403,25 @@ def game_list_rows(limit: Optional[int] = None, offset: int = 0) -> List[Dict[st
 
 
 def _compute_game_list_rows(limit: Optional[int], offset: int) -> List[Dict[str, Any]]:
-    """Building a row means computing a full GameSummary, which stops being "cheap
-    across every game" once the history is thousands of games long -- so only the
-    games actually in this page's [offset : offset+limit] slice get summarized.
-    Sorting by date to find that slice is cheap (headers already in memory via
-    all_games()); it's the summary that's expensive, not the sort.
-    """
-    games = sorted(
-        all_games(), key=lambda t: t[1].headers.get("Date") or t[1].headers.get("UTCDate") or "", reverse=True
-    )
-    games = games[offset : offset + limit] if limit is not None else games[offset:]
+    """Building a row means decoding a game and computing a full GameSummary, which
+    stops being "cheap across every game" once the history is thousands of games
+    long -- so only the games actually in this page's [offset : offset+limit] slice
+    get decoded at all. Finding that slice is index-only (see GameRef): it's the
+    decode and the summary that are expensive, not the sort.
 
-    rows = [build_list_row(game_id, game, moves) for game_id, game, moves in games]
-    rows.sort(key=lambda r: (r["date"], r["game_id"]), reverse=True)
+    Sorted on (date, game_id) rather than date alone so the ordering is total.
+    Chess.com's Date header has day granularity, so same-day games tie constantly,
+    and any tie broken inconsistently between two calls would let a game appear on
+    two adjacent infinite-scroll pages while another never appears at all.
+    """
+    refs = sorted(_index(), key=lambda r: (r.date, r.game_id), reverse=True)
+    refs = refs[offset : offset + limit] if limit is not None else refs[offset:]
+
+    rows = []
+    for ref in refs:
+        game, moves = _materialize(ref)
+        if game is not None:
+            rows.append(build_list_row(ref.game_id, game, moves))
     return rows
 
 
@@ -437,10 +568,17 @@ _stats_cache: Dict[str, Any] = {"key": None, "stats": None}
 
 def aggregate_stats(player_name: str = PLAYER_NAME) -> Dict[str, Any]:
     """Aggregate PlayerStatistics/PhaseStatistics across every analyzed game featuring
-    `player_name`, for the /stats page. Cached until data/games.pgn's mtime changes,
-    same pattern as _load_raw() -- recomputing a GameSummary for the full history on
-    every request stopped being "plenty fast" once that history grew past a few
-    hundred games (see the docstring this replaced for the original, now-stale claim).
+    `player_name`, for the /stats page. Cached until data/games.pgn's mtime changes --
+    recomputing a GameSummary for the full history on every request stopped being
+    "plenty fast" once that history grew past a few hundred games.
+
+    This is the one remaining caller of all_games(), so it's the one page that still
+    decodes the whole history (~4s at 4,900 games) on a cold cache, and games.pgn's
+    mtime changing every rsync means it re-pays that regularly. Fixing it properly
+    needs the per-game (eco, opening_name, White/Black/Result/Date) digest stored
+    alongside the summary in GameCache, so this could work off the index like
+    everything else; it isn't cheap to do inline here because `moves` is needed both
+    for _opening_for() and to pass len(moves) into build_summary().
     """
     mtime = GAMES_PGN.stat().st_mtime if GAMES_PGN.exists() else None
     cache_key = (mtime, player_name)

@@ -202,7 +202,7 @@ GAMES_PAGE_SIZE_MAX = 200
 
 @chess_bp.route('/games')
 def games_list():
-    total_games = len(D.all_games())
+    total_games = D.total_games()
     rows = D.game_list_rows(limit=GAMES_PAGE_SIZE)
     return render_template('chess/games_list.html', active='games', rows=rows,
                            pending_rows=P.fetch_pending_rows(),
@@ -225,7 +225,7 @@ def games_refresh():
     pending_rows = P.fetch_pending_rows(force=True)
     html = render_template('chess/_game_rows.html', rows=pending_rows + rows)
     return jsonify({'html': html, 'count': len(rows), 'pending_count': len(pending_rows),
-                    'total_games': len(D.all_games())})
+                    'total_games': D.total_games()})
 
 
 @chess_bp.route('/games/rows')

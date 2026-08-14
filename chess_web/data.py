@@ -24,7 +24,7 @@ import re
 import threading
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from chess_core import cara
 from chess_core.cache import GameCache
@@ -126,6 +126,23 @@ def get_game(game_id: int) -> Tuple[Optional[Any], Optional[List[Any]]]:
     if game_id < 0 or game_id >= len(raw):
         return None, None
     return raw[game_id]
+
+
+def known_links() -> Set[str]:
+    """Every stored game's chess.com [Link]. This is the same dedup key
+    scripts/backfill.py uses to decide what it's already analyzed, so
+    chess_web.pending can subtract it from a fresh chess.com fetch to find
+    games that exist but aren't analyzed yet. Cheap -- headers are already in
+    memory via _load_raw()'s mtime-keyed cache."""
+    return {link for _, g, _ in all_games() if (link := g.headers.get("Link"))}
+
+
+def latest_game_date() -> Optional[str]:
+    """Newest "YYYY.MM.DD" Date across stored games, or None if there are none.
+    Used as the `since_date` floor for incremental chess.com fetches so they
+    pull one monthly archive instead of the full history."""
+    dates = [d for _, g, _ in all_games() if (d := g.headers.get("Date") or g.headers.get("UTCDate"))]
+    return max(dates) if dates else None
 
 
 def build_summary(
@@ -272,53 +289,60 @@ def _compute_game_list_rows(limit: Optional[int], offset: int) -> List[Dict[str,
     )
     games = games[offset : offset + limit] if limit is not None else games[offset:]
 
-    rows: List[Dict[str, Any]] = []
-    for game_id, game, moves in games:
-        h = game.headers
-        result = h.get("Result", "*")
-        white = h.get("White", "?")
-        black = h.get("Black", "?")
-
-        row: Dict[str, Any] = {
-            "game_id": game_id,
-            "date": h.get("Date") or h.get("UTCDate") or "",
-            "white": white,
-            "black": black,
-            "result": result,
-            "time_control": h.get("TimeControl", ""),
-            "analyzed": moves is not None,
-            "white_accuracy": None,
-            "black_accuracy": None,
-        }
-
-        if moves:
-            eco, name = _opening_for(moves)
-            summary = build_summary(moves, len(moves), result, link=h.get("Link"))
-            row["white_accuracy"] = summary.white_stats.accuracy
-            row["black_accuracy"] = summary.black_stats.accuracy
-        else:
-            eco, name = h.get("ECO") or None, None
-        row["eco"] = eco
-        row["opening_name"] = name
-
-        if white == PLAYER_NAME:
-            row["player_color"], row["opponent"] = "white", black
-        elif black == PLAYER_NAME:
-            row["player_color"], row["opponent"] = "black", white
-        else:
-            row["player_color"], row["opponent"] = None, None
-
-        row["player_result"] = player_result(result, row["player_color"])
-        row["player_accuracy"] = (
-            row["white_accuracy"] if row["player_color"] == "white"
-            else row["black_accuracy"] if row["player_color"] == "black"
-            else None
-        )
-
-        rows.append(row)
-
+    rows = [build_list_row(game_id, game, moves) for game_id, game, moves in games]
     rows.sort(key=lambda r: (r["date"], r["game_id"]), reverse=True)
     return rows
+
+
+def build_list_row(game_id: Optional[int], game: Any, moves: Optional[List[Any]]) -> Dict[str, Any]:
+    """One /games table row for a game. `moves` None means "not analyzed yet" --
+    accuracies stay None and the opening falls back to the PGN's own ECO header,
+    which is all a chess.com PGN carries before Stockfish has seen it. `game_id`
+    is None for games that aren't in data/games.pgn at all (see chess_web.pending),
+    which the row template uses to skip the link to a detail page that can't
+    exist yet.
+    """
+    h = game.headers
+    result = h.get("Result", "*")
+    white = h.get("White", "?")
+    black = h.get("Black", "?")
+
+    row: Dict[str, Any] = {
+        "game_id": game_id,
+        "date": h.get("Date") or h.get("UTCDate") or "",
+        "white": white,
+        "black": black,
+        "result": result,
+        "time_control": h.get("TimeControl", ""),
+        "analyzed": moves is not None,
+        "white_accuracy": None,
+        "black_accuracy": None,
+    }
+
+    if moves:
+        eco, name = _opening_for(moves)
+        summary = build_summary(moves, len(moves), result, link=h.get("Link"))
+        row["white_accuracy"] = summary.white_stats.accuracy
+        row["black_accuracy"] = summary.black_stats.accuracy
+    else:
+        eco, name = h.get("ECO") or None, None
+    row["eco"] = eco
+    row["opening_name"] = name
+
+    if white == PLAYER_NAME:
+        row["player_color"], row["opponent"] = "white", black
+    elif black == PLAYER_NAME:
+        row["player_color"], row["opponent"] = "black", white
+    else:
+        row["player_color"], row["opponent"] = None, None
+
+    row["player_result"] = player_result(result, row["player_color"])
+    row["player_accuracy"] = (
+        row["white_accuracy"] if row["player_color"] == "white"
+        else row["black_accuracy"] if row["player_color"] == "black"
+        else None
+    )
+    return row
 
 
 _NON_BEST_ASSESSMENTS = ("Inaccuracy", "Mistake", "Miss", "Blunder")

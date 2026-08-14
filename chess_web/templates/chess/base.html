@@ -115,6 +115,18 @@
   .result-tag.win { background: var(--good); }
   .result-tag.loss { background: var(--critical); }
   .result-tag.draw { background: var(--text-muted); }
+  /* games played but not yet analyzed — fetched live from chess.com by
+     chess_web/pending.py, waiting on the analyzer (see scripts/watch.py) */
+  .pending-row td { opacity: 0.72; }
+  .pending-tag { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px;
+    font-weight: 600; color: var(--text-muted); border: 1px dashed var(--border); white-space: nowrap; }
+  /* pull-to-refresh indicator — height is driven by touch JS, see games_list.html */
+  .pull-refresh {
+    position: fixed; top: 0; left: 0; right: 0; height: 0; overflow: hidden;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    background: var(--page); color: var(--text-muted); font-size: 12.5px; z-index: 50;
+  }
+  .pull-refresh.ready { color: var(--text-primary); }
   /* hub chrome — only rendered when mounted inside WooBoard, injects a `hub` context var; absent when run standalone */
   .hub-switch { position: relative; margin-right: 4px; }
   .hub-switch > summary { list-style: none; cursor: pointer; display: inline-flex; flex-direction: column;

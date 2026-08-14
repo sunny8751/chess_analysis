@@ -21,6 +21,7 @@ from chess_web import data as D
 from chess_web import explain as E
 from chess_web import game_review as GR
 from chess_web import opening_review as OR
+from chess_web import pending as P
 from chess_web import sandbox as S
 
 chess_bp = Blueprint('chess', __name__, template_folder='templates',
@@ -204,8 +205,27 @@ def games_list():
     total_games = len(D.all_games())
     rows = D.game_list_rows(limit=GAMES_PAGE_SIZE)
     return render_template('chess/games_list.html', active='games', rows=rows,
+                           pending_rows=P.fetch_pending_rows(),
                            total_games=total_games, page_size=GAMES_PAGE_SIZE,
                            player_name=D.PLAYER_NAME)
+
+
+@chess_bp.route('/games/refresh')
+def games_refresh():
+    """Pull-to-refresh backend for /games: page one, rebuilt. That means both a
+    fresh chess.com check for games that exist but aren't analyzed yet, and the
+    newest analyzed rows -- which pick up any data/games.pgn that's been rsynced
+    in since page load for free, since every cache in chess_web.data keys off
+    that file's mtime.
+
+    `count` is the analyzed-row count only; the caller resets its infinite-scroll
+    offset to it, and pending rows sit above that window without being part of it.
+    """
+    rows = D.game_list_rows(limit=GAMES_PAGE_SIZE)
+    pending_rows = P.fetch_pending_rows(force=True)
+    html = render_template('chess/_game_rows.html', rows=pending_rows + rows)
+    return jsonify({'html': html, 'count': len(rows), 'pending_count': len(pending_rows),
+                    'total_games': len(D.all_games())})
 
 
 @chess_bp.route('/games/rows')

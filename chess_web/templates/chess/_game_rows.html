@@ -1,5 +1,7 @@
 {% for row in rows %}
-<tr class="clickable" onclick="location.href='{{ url_for('.game_detail', game_id=row.game_id) }}'">
+{# row.game_id is None for games fetched from chess.com but not yet analyzed
+   (chess_web/pending.py) -- there's no detail page to link to yet. #}
+<tr {% if row.game_id is not none %}class="clickable" onclick="location.href='{{ url_for('.game_detail', game_id=row.game_id) }}'"{% else %}class="pending-row"{% endif %}>
   <td title="{{ row.date }}">{{ relative_date(row.date) }}</td>
   <td>{{ fmt_time_control(row.time_control) }}</td>
   <td>
@@ -7,9 +9,14 @@
     {% else %}<span class="muted">{{ row.result }}</span>{% endif %}
   </td>
   <td>{% if row.player_color %}<span class="color-tag {{ row.player_color }}"><span class="dot"></span>{{ row.player_color|capitalize }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+  {% if row.pending %}
+  <td><span class="pending-tag">Not analyzed</span></td>
+  {% else %}
   <td class="c-{{ accuracy_class(row.player_accuracy) }}">{{ fmt_pct(row.player_accuracy) }}{% if row.player_accuracy is not none %}%{% endif %}</td>
+  {% endif %}
   <td class="col-opening">
     {% if row.opening_name %}{% if row.eco %}<span class="muted">{{ row.eco }}</span> {% endif %}{{ row.opening_name }}
+    {% elif row.eco %}<span class="muted">{{ row.eco }}</span>
     {% else %}<span class="muted">—</span>{% endif %}
   </td>
 </tr>

@@ -1,9 +1,11 @@
 {% extends "chess/base.html" %}
 {% block title %}Games — chess_analysis{% endblock %}
 {% block content %}
+<div id="pull-refresh" class="pull-refresh"><span id="pull-refresh-label">Pull to refresh</span></div>
+
 <h1>Games</h1>
 <p class="sub">
-  {{ total_games }} game{{ '' if total_games == 1 else 's' }} in data/games.pgn, newest first{% if total_games > rows|length %} — scroll to load more{% endif %}.
+  <span id="games-total">{{ total_games }}</span> game{{ '' if total_games == 1 else 's' }} in data/games.pgn, newest first{% if total_games > rows|length %} — scroll to load more{% endif %}.
   See <a href="{{ url_for('.stats') }}">stats</a> for aggregates across the full history.
 </p>
 
@@ -20,8 +22,8 @@
       </tr>
     </thead>
     <tbody id="games-tbody">
-      {% if rows %}
-        {% include "chess/_game_rows.html" %}
+      {% if rows or pending_rows %}
+        {% with rows = pending_rows + rows %}{% include "chess/_game_rows.html" %}{% endwith %}
       {% else %}
       <tr><td colspan="6" class="muted">No games found. Run scripts/backfill.py to populate data/games.pgn.</td></tr>
       {% endif %}
@@ -36,15 +38,24 @@
   var tbody = document.getElementById('games-tbody');
   var sentinel = document.getElementById('games-sentinel');
   var loading = document.getElementById('games-loading');
+  var totalEl = document.getElementById('games-total');
   var rowsUrl = {{ url_for('.games_rows')|tojson }};
-  var offset = {{ rows|length }};
+  var refreshUrl = {{ url_for('.games_refresh')|tojson }};
   var limit = {{ page_size }};
-  var done = {{ 'true' if rows|length < page_size else 'false' }};
+  // Offset counts analyzed rows only. Any pending rows (chess.com games not yet
+  // analyzed) sit above that window and aren't part of the paging math.
+  var offset = {{ rows|length }};
+  var done = offset < limit;
   var fetching = false;
+  var observer = null;
 
-  if (done || !sentinel) {
-    if (sentinel) sentinel.remove();
-    return;
+  function syncSentinel() {
+    sentinel.style.display = done ? 'none' : '';
+    if (done || observer) return;
+    observer = new IntersectionObserver(function (entries) {
+      if (entries[0].isIntersecting) loadMore();
+    });
+    observer.observe(sentinel);
   }
 
   function loadMore() {
@@ -57,15 +68,11 @@
       .then(function (res) {
         tbody.insertAdjacentHTML('beforeend', res.html);
         offset += res.count;
-        if (res.count < limit) {
-          done = true;
-          observer.disconnect();
-          sentinel.remove();
-        }
+        if (res.count < limit) { done = true; syncSentinel(); }
       })
       .catch(function () {
         done = true;
-        observer.disconnect();
+        syncSentinel();
       })
       .then(function () {
         fetching = false;
@@ -73,10 +80,75 @@
       });
   }
 
-  var observer = new IntersectionObserver(function (entries) {
-    if (entries[0].isIntersecting) loadMore();
+  syncSentinel();
+
+  // Pull to refresh: re-checks chess.com for games that exist but aren't
+  // analyzed yet, and re-renders page one so newly rsynced analysis shows up.
+  var indicator = document.getElementById('pull-refresh');
+  var label = document.getElementById('pull-refresh-label');
+  var THRESHOLD = 64, MAX_PULL = 100;
+  var startY = null, pulling = false, refreshing = false;
+
+  function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+    label.textContent = 'Refreshing…';
+    indicator.style.transition = 'height 0.2s ease';
+    indicator.style.height = MAX_PULL + 'px';
+
+    fetch(refreshUrl)
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        tbody.innerHTML = res.html ||
+          '<tr><td colspan="6" class="muted">No games found. Run scripts/backfill.py to populate data/games.pgn.</td></tr>';
+        offset = res.count;
+        done = res.count < limit;
+        totalEl.textContent = res.total_games;
+        syncSentinel();
+      })
+      .catch(function (e) {
+        label.textContent = 'Refresh failed: ' + e.message;
+      })
+      .then(function () {
+        refreshing = false;
+        indicator.style.height = '0px';
+        setTimeout(function () { label.textContent = 'Pull to refresh'; }, 400);
+      });
+  }
+
+  document.addEventListener('touchstart', function (e) {
+    if (window.scrollY > 0 || refreshing) return;
+    startY = e.touches[0].clientY;
+    pulling = true;
+    indicator.style.transition = 'none';
+  }, {passive: true});
+
+  document.addEventListener('touchmove', function (e) {
+    if (!pulling || startY === null) return;
+    var dy = e.touches[0].clientY - startY;
+    if (dy <= 0) {
+      indicator.style.height = '0px';
+      return;
+    }
+    e.preventDefault();
+    var height = Math.min(dy * 0.5, MAX_PULL);
+    indicator.style.height = height + 'px';
+    indicator.classList.toggle('ready', height >= THRESHOLD);
+    label.textContent = height >= THRESHOLD ? 'Release to refresh' : 'Pull to refresh';
+  }, {passive: false});
+
+  document.addEventListener('touchend', function () {
+    if (!pulling) return;
+    pulling = false;
+    var height = parseFloat(indicator.style.height) || 0;
+    if (height >= THRESHOLD) {
+      refresh();
+    } else {
+      indicator.style.transition = 'height 0.2s ease';
+      indicator.style.height = '0px';
+    }
+    startY = null;
   });
-  observer.observe(sentinel);
 })();
 </script>
 {% endblock %}

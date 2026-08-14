@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Runs scripts/watch.py every 60s on the Mac: analyze any new Chess.com games,
+  then rsync data/games.pgn to the box serving the web app. See README's
+  "Keeping the served data fresh".
+
+  Install:
+    cp deploy/com.chessanalysis.watch.plist ~/Library/LaunchAgents/
+    launchctl load ~/Library/LaunchAgents/com.chessanalysis.watch.plist
+
+  Paths are absolute because launchd runs with no useful working directory or
+  PATH. The interpreter is woo_board's venv -- apps/chess_analysis has no venv
+  of its own, and that one already has python-chess and requests.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.chessanalysis.watch</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/sunwooyim/Documents/github/woo_board/.venv/bin/python</string>
+        <string>/Users/sunwooyim/Documents/github/woo_board/apps/chess_analysis/scripts/watch.py</string>
+        <string>--remote</string>
+        <string>golf-vm</string>
+    </array>
+    <key>StartInterval</key>
+    <integer>60</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/Users/sunwooyim/Documents/github/woo_board/apps/chess_analysis/data/logs/watch.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/sunwooyim/Documents/github/woo_board/apps/chess_analysis/data/logs/watch.err.log</string>
+</dict>
+</plist>

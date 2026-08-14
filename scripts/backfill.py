@@ -7,6 +7,7 @@ Usage:
     scripts/backfill.py --limit 5                # only the 5 most recent games
     scripts/backfill.py --depth 16 --movetime 400 # engine limits per position (both apply; first to hit wins)
     scripts/backfill.py --workers 4              # 4 parallel Stockfish engines, one per worker process
+    scripts/backfill.py --since-latest           # only fetch archives newer than what's already analyzed
 
 Pipeline:
     1. chess_core.cara.load_config()                  -- CARA's real config.json
@@ -20,12 +21,14 @@ Pipeline:
 from __future__ import annotations
 
 import argparse
+import datetime
 import io
 import multiprocessing as mp
+import re
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -89,7 +92,34 @@ def parse_args() -> argparse.Namespace:
         default=30.0,
         help="Per-position engine timeout in seconds, as a safety net (default: 30.0)",
     )
+    parser.add_argument(
+        "--since-latest",
+        action="store_true",
+        help="Only fetch games from the newest already-analyzed game's month onward, instead of "
+        "every archive Chess.com has. Cuts a catch-up run's fetch from one request per monthly "
+        "archive to two. Used by scripts/watch.py; harmless but pointless on a first-ever run.",
+    )
     return parser.parse_args()
+
+
+_DATE_RE = re.compile(rb'^\[(?:UTC)?Date "(\d{4}\.\d{2}\.\d{2})"\]', re.MULTILINE)
+_LINK_RE = re.compile(rb'^\[Link "([^"]+)"\]', re.MULTILINE)
+
+
+def scan_existing(path: Path) -> Tuple[set, Optional[str]]:
+    """(every stored [Link], newest "YYYY.MM.DD" Date) from an analyzed PGN.
+
+    A regex pass over the raw bytes rather than store.load_games(), which
+    gunzips and JSON-decodes each game's CARAAnalysisData tag just to reach its
+    headers -- seconds of work per run once the file holds thousands of games,
+    and scripts/watch.py pays it every cycle.
+    """
+    if not path.exists():
+        return set(), None
+    blob = path.read_bytes()
+    links = {m.group(1).decode("utf-8", "replace") for m in _LINK_RE.finditer(blob)}
+    dates = [m.group(1).decode("ascii") for m in _DATE_RE.finditer(blob)]
+    return links, (max(dates) if dates else None)
 
 
 def _classify_games(
@@ -318,8 +348,25 @@ def main() -> None:
         print(f"ERROR: Stockfish binary not found at {args.stockfish}", file=sys.stderr)
         sys.exit(1)
 
+    output_path = Path(args.output)
+    existing_links, latest_date = scan_existing(output_path)
+    if not args.skip_existing:
+        existing_links = set()
+    elif existing_links:
+        print(f"{len(existing_links)} already-analyzed game(s) found in {output_path}; duplicates will be skipped.")
+
+    since_date = None
+    if args.since_latest and latest_date:
+        try:
+            since_date = datetime.datetime.strptime(latest_date, "%Y.%m.%d")
+            print(f"--since-latest: fetching from {latest_date} onward (newest game already analyzed).")
+        except ValueError:
+            print(f"--since-latest: unparseable newest Date {latest_date!r}, fetching everything.", file=sys.stderr)
+
     print(f"Fetching Chess.com games for '{args.username}'...")
-    ok, message, pgn_list = OnlineImportService.import_chesscom_games(args.username, max_games=None)
+    ok, message, pgn_list = OnlineImportService.import_chesscom_games(
+        args.username, max_games=None, since_date=since_date
+    )
     print(f"  Chess.com API: {message}")
     if not ok:
         print(f"ERROR: could not fetch games for '{args.username}': {message}", file=sys.stderr)
@@ -328,22 +375,11 @@ def main() -> None:
         print(f"No games found for '{args.username}'.", file=sys.stderr)
         sys.exit(1)
 
-    print(f"Fetched {len(pgn_list)} total historical game(s) (chronological, oldest first).")
+    print(f"Fetched {len(pgn_list)} game(s) (chronological, oldest first).")
 
     if args.limit is not None:
         pgn_list = pgn_list[-args.limit :]
         print(f"--limit {args.limit}: keeping the {len(pgn_list)} most recent game(s).")
-
-    output_path = Path(args.output)
-
-    existing_links = set()
-    if args.skip_existing and output_path.exists():
-        for existing_game, _moves in store.load_games(output_path):
-            link = existing_game.headers.get("Link")
-            if link:
-                existing_links.add(link)
-        if existing_links:
-            print(f"{len(existing_links)} already-analyzed game(s) found in {output_path}; duplicates will be skipped.")
 
     to_process, skip_count, parse_fail_count = _classify_games(pgn_list, existing_links, args.skip_existing)
 

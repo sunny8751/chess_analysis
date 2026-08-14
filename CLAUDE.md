@@ -37,11 +37,19 @@ brew install stockfish   # or your platform's package manager
 .venv/bin/python scripts/backfill.py --username sunny8751              # every historical game, no cap
 .venv/bin/python scripts/backfill.py --username sunny8751 --limit 20   # most recent 20, for testing
 # other flags: --depth (16), --movetime (400ms/position), --stockfish (path
-# override), --threads, --output (data/games.pgn), --no-skip-existing
+# override), --threads, --output (data/games.pgn), --no-skip-existing,
+# --since-latest (fetch only archives newer than the newest analyzed game)
+
+# One catch-up cycle: analyze the delta, then rsync games.pgn to the web host.
+# Run every 60s by deploy/com.chessanalysis.watch.plist (launchd, on the Mac).
+.venv/bin/python scripts/watch.py --remote golf-vm
 
 # Web app (standalone dev server)
 .venv/bin/python scripts/serve.py         # binds 0.0.0.0:8766
 ```
+
+Note there is **no `.venv` in this repo** in the woo_board submodule checkout —
+use woo_board's (`../../.venv/bin/python`), which has python-chess and requests.
 
 There is no test suite, linter, or build step configured in this repo.
 Backfilling `sunny8751`'s full history (~4,800 games) takes hours at
@@ -76,14 +84,22 @@ data/              gitignored - data/games.pgn is the "database" (analyzed PGN w
   can't install on the ARM deploy VM at all - don't "fix" this by trying to
   import CARA's model files directly.
 - **Why analysis runs locally, not on the server**: full-game Stockfish
-  analysis is CPU-heavy; the web app is meant to run on a lightweight
-  always-on host. `scripts/backfill.py` (local machine) fetches from the
-  Chess.com API, runs Stockfish, and writes `data/games.pgn`; that file is
-  synced (rsync/scp, not yet automated) to wherever the server runs.
-  `scripts/serve.py` / `chess_bp` never run Stockfish and never call the
-  Chess.com API - they only read whatever `data/games.pgn` was last synced.
-  Keeping `data/` fresh on a schedule isn't automated - periodic manual
-  `scripts/backfill.py --limit N` covers it for now.
+  analysis is CPU-heavy and the deploy VM has **one core** shared with
+  golf_analysis. `scripts/backfill.py` (local machine) fetches from the
+  Chess.com API, runs Stockfish, and writes `data/games.pgn`.
+  `scripts/watch.py` wraps that into one catch-up cycle and rsyncs the file
+  to the server when it grew; `deploy/com.chessanalysis.watch.plist` runs it
+  every 60s via launchd. Sync is **one-way, Mac -> VM** - the server never
+  writes `games.pgn`, so don't add a reverse sync or the analyzed history
+  gets clobbered. Don't "optimize" this by moving backfill onto the VM.
+- **The server does touch Stockfish and the Chess.com API, narrowly.** Two
+  exceptions to the above, both deliberate: `chess_web/engine_pool.py` runs a
+  single shared Stockfish for one-off *positions* ("Explain this move", "Try
+  moves"), and `chess_web/pending.py` calls the Chess.com API to list games
+  that exist but aren't analyzed yet, shown as greyed-out "Not analyzed" rows
+  on `/games` (pull down to refresh). `pending.py` is TTL-cached and **fails
+  closed** - a Chess.com outage must degrade to "no pending rows", never break
+  the list, so keep its broad `except` broad.
 - **Blueprint mounting**: same convention as `golf_analysis` - `chess_bp`
   has every internal `url_for` written blueprint-relative, so it runs
   standalone (`scripts/serve.py`) or mounted inside another Flask app

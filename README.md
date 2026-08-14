@@ -27,7 +27,10 @@ chess_web/        Flask Blueprint (chess_bp) - game list, per-game report + repl
   templates/chess/  base.html + games_list/game_detail/stats, same design tokens as golf_analysis
 scripts/
   backfill.py       fetch + analyze games from Chess.com for a username, write data/games.pgn
+  watch.py          one catch-up cycle: backfill the delta, rsync games.pgn to the web host
   serve.py          standalone dev server (chess_web mounted at /)
+deploy/
+  com.chessanalysis.watch.plist   launchd agent running watch.py every 60s on the Mac
 vendor/CARA/       git submodule -> pguntermann/CARA (GPL-3.0)
 data/              gitignored - data/games.pgn is the "database" (analyzed PGN with embedded tags)
 ```
@@ -53,8 +56,13 @@ the web app, to keep it lightweight. See "Architecture" below.
 
 Flags: `--depth` (default 16), `--movetime` (default 400ms/position),
 `--stockfish` (path override), `--threads`, `--output` (default
-`data/games.pgn`). Safe to re-run — already-analyzed games are skipped by
+`data/games.pgn`), `--since-latest` (only fetch archives newer than the newest
+already-analyzed game, turning the fetch into two requests instead of one per
+monthly archive). Safe to re-run — already-analyzed games are skipped by
 default (`--no-skip-existing` to force re-analysis).
+
+To keep this running automatically rather than by hand, see "Keeping the served
+data fresh" below.
 
 At `sunny8751`'s current volume (~4,800 games as of the first backfill run,
 ~15-20s/game at the default depth/movetime) a full backfill takes a long
@@ -121,24 +129,55 @@ stack trace, and the rest of the app works fine without it.
 
 ## Architecture: why analysis runs locally, not on the server
 
-Full-game Stockfish analysis is CPU-heavy; the web app is meant to run on a
-lightweight always-on host. So the split is:
+Full-game Stockfish analysis is CPU-heavy and the server has **one core** that
+also serves golf_analysis, so the split is:
 
 ```
 Local machine (this repo, wherever it's cloned)
-  scripts/backfill.py -> Chess.com API -> Stockfish analysis -> data/games.pgn
-                                                                       |
-                                                          rsync/scp (not yet automated)
-                                                                       v
-                                                    Server: data/games.pgn (read-only)
-                                                    scripts/serve.py serves it
+  scripts/watch.py  (launchd, every 60s)
+    -> scripts/backfill.py --since-latest -> Chess.com API -> Stockfish -> data/games.pgn
+                                                                                 |
+                                                        rsync, only when a game was added
+                                                                                 v
+                                                          Server: data/games.pgn (read-only)
+                                                          chess_bp serves it
 ```
 
-The server never runs Stockfish and never calls the Chess.com API directly -
-it only reads whatever `data/games.pgn` was last synced to it. Keeping
-`data/` fresh on a schedule (fetch new games, analyze the delta, sync) isn't
-automated yet - `scripts/backfill.py --limit N` run periodically covers it
-manually for now.
+The server never runs full-game analysis and never writes `data/games.pgn`. Sync
+is one-way, local -> server, so there's nothing to merge and nothing to clobber.
+
+The server *does* run Stockfish for one-off single positions ("Explain this
+move", "Try moves" — `chess_web/engine_pool.py`); that's a single position on
+demand, not a whole game, and it's a different thing from the backfill above.
+
+It also calls the Chess.com API for one narrow purpose: the games list shows
+games you've played that haven't been analyzed yet, as greyed-out "Not
+analyzed" rows (`chess_web/pending.py`). That's two HTTP requests, cached for
+a minute, and it fails closed — if Chess.com is unreachable the list just
+shows the analyzed games. Pull down on `/games` to refresh both those rows and
+any analysis that has since rsynced in.
+
+### Keeping the served data fresh
+
+`scripts/watch.py` is one catch-up cycle: analyze whatever's new, then rsync
+`data/games.pgn` over if anything actually changed. `deploy/com.chessanalysis.watch.plist`
+runs it every 60s:
+
+```sh
+cp deploy/com.chessanalysis.watch.plist ~/Library/LaunchAgents/
+launchctl load ~/Library/LaunchAgents/com.chessanalysis.watch.plist
+tail -f data/logs/watch.log
+```
+
+A cycle with nothing new to do takes about 1.5s — `--since-latest` narrows the
+fetch to the one monthly archive that could contain new games, and the
+already-analyzed check is a regex pass over the PGN rather than a full decode
+of every stored game. Cycles are single-flighted with an flock on
+`data/.watch.lock`, so a long one (analysis runs ~15-20s/game) can't overlap
+with the next tick and interleave appends.
+
+This only runs while the Mac is awake. Games played while it's asleep show up
+in the list as "Not analyzed" and get picked up on the next cycle.
 
 ## License
 

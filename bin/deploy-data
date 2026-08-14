@@ -1,0 +1,42 @@
+#!/bin/sh
+# Ship this machine's analyzed games (data/games.pgn) to the deploy VM.
+#
+# data/ is gitignored, so it never travels via the code-only `git pull` that
+# woo_board's ./bin/deploy already does - but the web app is nothing without
+# it, since full-game Stockfish analysis only ever runs locally (see README's
+# "Architecture: why analysis runs locally, not on the server").
+#
+# Called automatically by woo_board's ./bin/deploy for every app that has a
+# bin/deploy-data hook. Safe to run standalone too:
+#
+#   ./bin/deploy-data golf-vm
+#
+# This is the deploy-time path. The steady-state path is scripts/watch.py,
+# which pushes the same file every 60s from launchd whenever new games get
+# analyzed - keep the two destinations in step if either ever moves.
+#
+# $CHESS_DATA_DIR wins when set, for a checkout whose data lives elsewhere.
+set -eu
+
+REMOTE_HOST="${1:?usage: bin/deploy-data <remote-host> [remote-woo_board-dir]}"
+REMOTE_DIR="${2:-woo_board}"
+REMOTE_DATA="$REMOTE_DIR/apps/chess_analysis/data"
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+DATA_DIR="${CHESS_DATA_DIR:-$REPO/data}"
+GAMES="$DATA_DIR/games.pgn"
+
+if [ ! -f "$GAMES" ]; then
+    echo "chess_analysis: no games.pgn in $DATA_DIR, nothing to ship"
+    exit 0
+fi
+
+ssh "$REMOTE_HOST" "mkdir -p '$REMOTE_DATA'"
+
+# No --inplace: rsync's default writes a temp file then renames, so a request
+# being served on the other end reads either the old file or the new one,
+# never a half-written mix. Only games.pgn goes over -- games_cache.sqlite3 is
+# a derived per-game cache the server rebuilds lazily for links it hasn't seen,
+# and at ~135MB it costs far more to ship than to regenerate.
+rsync -az --partial "$GAMES" "$REMOTE_HOST:$REMOTE_DATA/games.pgn"
+echo "chess_analysis: shipped $(grep -c '^\[Link ' "$GAMES") analyzed game(s) to $REMOTE_HOST:$REMOTE_DATA/games.pgn"
